@@ -1,0 +1,250 @@
+export function haversineMeters(lat1, lon1, lat2, lon2) {
+  const R = 6371000;
+  const toRad = (deg) => (deg * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+export function formatManeuverDistance(meters) {
+  if (meters == null || isNaN(meters)) return '--';
+  if (meters < 30) return 'Agora';
+  if (meters < 1000) {
+    const rounded = Math.round(meters / 10) * 10;
+    return `${rounded} m`;
+  }
+  return `${(meters / 1000).toFixed(1)} km`;
+}
+
+export function formatRemainingKm(meters) {
+  if (meters == null || isNaN(meters)) return '--';
+  if (meters < 1000) return `${Math.round(meters)} m`;
+  return `${(meters / 1000).toFixed(1)} km`;
+}
+
+export function formatEtaTime(remainingSeconds) {
+  const now = new Date();
+  const arrival = new Date(now.getTime() + Math.max(0, remainingSeconds || 0) * 1000);
+  return arrival.toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' });
+}
+
+/**
+ * Converte uma instrução OSRM numa descrição clara e curta em Português de Portugal.
+ */
+export function translateOsrmManeuver(step) {
+  const m = step?.maneuver || {};
+  const type = m.type || 'continue';
+  const mod = m.modifier || '';
+  const roadName = (step?.name || step?.ref || '').trim();
+  const exitNum = m.exit;
+
+  let shortAction = 'Seguir em frente';
+  let iconKind = 'straight';
+
+  if (type === 'depart') {
+    shortAction = 'Iniciar marcha';
+    iconKind = 'straight';
+  } else if (type === 'arrive') {
+    shortAction = 'Chegada ao destino';
+    iconKind = 'arrive';
+  } else if (type === 'roundabout' || type === 'rotary' || type === 'roundabout turn') {
+    const exitLabel = exitNum ? `${exitNum}.ª saída` : 'saída';
+    shortAction = `Rotunda: ${exitLabel}`;
+    iconKind = 'roundabout';
+  } else if (type === 'exit roundabout' || type === 'exit rotary') {
+    shortAction = 'Sair da rotunda';
+    iconKind = 'slight-right';
+  } else if (type === 'fork') {
+    if (mod.includes('left')) {
+      shortAction = 'Manter à esquerda';
+      iconKind = 'slight-left';
+    } else {
+      shortAction = 'Manter à direita';
+      iconKind = 'slight-right';
+    }
+  } else if (type === 'off ramp' || type === 'on ramp') {
+    if (mod.includes('left')) {
+      shortAction = 'Saída à esquerda';
+      iconKind = 'slight-left';
+    } else {
+      shortAction = 'Saída à direita';
+      iconKind = 'slight-right';
+    }
+  } else if (mod === 'uturn') {
+    shortAction = 'Inversão de marcha';
+    iconKind = 'uturn';
+  } else if (mod === 'sharp left') {
+    shortAction = 'Curva fechada à esquerda';
+    iconKind = 'sharp-left';
+  } else if (mod === 'left') {
+    shortAction = 'Virar à esquerda';
+    iconKind = 'left';
+  } else if (mod === 'slight left') {
+    shortAction = 'Ligeiramente à esquerda';
+    iconKind = 'slight-left';
+  } else if (mod === 'sharp right') {
+    shortAction = 'Curva fechada à direita';
+    iconKind = 'sharp-right';
+  } else if (mod === 'right') {
+    shortAction = 'Virar à direita';
+    iconKind = 'right';
+  } else if (mod === 'slight right') {
+    shortAction = 'Ligeiramente à direita';
+    iconKind = 'slight-right';
+  } else {
+    shortAction = 'Seguir em frente';
+    iconKind = 'straight';
+  }
+
+  return {
+    shortAction,
+    roadName,
+    iconKind,
+    exitNumber: exitNum || null,
+  };
+}
+
+/**
+ * Calcula a rota Turn-by-Turn completa via OSRM a partir dos waypoints da etapa.
+ */
+export async function buildTurnByTurnRouteFromWaypoints(waypoints = [], fallbackStage = null) {
+  const validWps = (waypoints || []).filter(
+    (w) => typeof Number(w.latitude) === 'number' && !isNaN(Number(w.latitude)) &&
+           typeof Number(w.longitude) === 'number' && !isNaN(Number(w.longitude))
+  );
+
+  if (validWps.length < 2) {
+    throw new Error('A etapa precisa de pelo menos 2 pontos com coordenadas GPS.');
+  }
+
+  const coordsParam = validWps
+    .map((w) => `${Number(w.longitude).toFixed(6)},${Number(w.latitude).toFixed(6)}`)
+    .join(';');
+
+  const osrmUrl = `https://router.project-osrm.org/route/v1/driving/${coordsParam}?overview=full&geometries=geojson&steps=true&annotations=false`;
+  const res = await fetch(osrmUrl);
+  if (!res.ok) {
+    throw new Error(`Serviço de rotas OSRM indisponível (${res.status}).`);
+  }
+  const json = await res.json();
+  const route = json?.routes?.[0];
+  if (!route) {
+    throw new Error('Não foi possível calcular o trajeto Turn-by-Turn para esta etapa.');
+  }
+
+  // Extrair lista linear de passos (manobras) com distância acumulada desde o início
+  const steps = [];
+  let cumulativeDist = 0;
+  let cumulativeDur = 0;
+
+  (route.legs || []).forEach((leg, legIndex) => {
+    const targetWp = validWps[legIndex + 1] || null;
+    (leg.steps || []).forEach((s, stepIndex) => {
+      const loc = s?.maneuver?.location || [0, 0];
+      const translated = translateOsrmManeuver(s);
+      const stepDist = Number(s.distance || 0);
+      const stepDur = Number(s.duration || 0);
+
+      // Estima limite de velocidade por defeito do troço (caso Overpass não tenha dado)
+      const impliedKmh = stepDur > 2 && stepDist > 40 ? Math.round((stepDist / stepDur) * 3.6) : 50;
+      const fallbackLimit =
+        impliedKmh >= 95 ? 120 : impliedKmh >= 75 ? 90 : impliedKmh >= 55 ? 70 : 50;
+
+      steps.push({
+        id: `leg-${legIndex}-step-${stepIndex}`,
+        legIndex,
+        targetWaypointId: targetWp?.id || null,
+        targetWaypointName: targetWp?.name || '',
+        lat: Number(loc[1]),
+        lon: Number(loc[0]),
+        distance: stepDist,
+        duration: stepDur,
+        cumulativeDistStart: cumulativeDist,
+        cumulativeDistEnd: cumulativeDist + stepDist,
+        cumulativeDurStart: cumulativeDur,
+        cumulativeDurEnd: cumulativeDur + stepDur,
+        fallbackSpeedLimit: fallbackLimit,
+        ...translated,
+      });
+
+      cumulativeDist += stepDist;
+      cumulativeDur += stepDur;
+    });
+  });
+
+  // Mapear distância acumulada exata de cada waypoint (paragem) ao longo da rota
+  let legAccDist = 0;
+  let legAccDur = 0;
+  const stopsProgress = validWps.map((wp, idx) => {
+    if (idx > 0 && route.legs?.[idx - 1]) {
+      legAccDist += Number(route.legs[idx - 1].distance || 0);
+      legAccDur += Number(route.legs[idx - 1].duration || 0);
+    }
+    return {
+      id: wp.id,
+      name: wp.name,
+      waypoint_type: wp.waypoint_type,
+      is_via_point: Boolean(wp.is_via_point),
+      latitude: Number(wp.latitude),
+      longitude: Number(wp.longitude),
+      cumulativeDistMeters: legAccDist,
+      cumulativeDurSeconds: legAccDur,
+    };
+  });
+
+  // Polyline [lat, lon] para o mini-mapa
+  const polyline = (route.geometry?.coordinates || []).map(([lng, lt]) => [lt, lng]);
+
+  return {
+    stageId: fallbackStage?.id || '',
+    totalDistanceMeters: Number(route.distance || cumulativeDist),
+    totalDurationSeconds: Number(route.duration || cumulativeDur),
+    steps,
+    stopsProgress,
+    polyline,
+    generatedAt: new Date().toISOString(),
+  };
+}
+
+// Cache em memória de limites de velocidade obtidos via OpenStreetMap Overpass
+const speedLimitCache = new Map();
+
+export async function fetchLocalRoadSpeedLimit(lat, lon) {
+  if (typeof lat !== 'number' || typeof lon !== 'number' || isNaN(lat) || isNaN(lon)) {
+    return null;
+  }
+  // Chave arredondada (~200m de precisão) para evitar pedidos repetidos no mesmo troço
+  const key = `${lat.toFixed(3)}_${lon.toFixed(3)}`;
+  if (speedLimitCache.has(key)) {
+    return speedLimitCache.get(key);
+  }
+
+  try {
+    const query = `[out:json][timeout:4];way(around:45,${lat},${lon})["highway"]["maxspeed"];out tags 1;`;
+    const res = await fetch('https://overpass-api.de/api/interpreter', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: `data=${encodeURIComponent(query)}`,
+    });
+    if (!res.ok) {
+      speedLimitCache.set(key, null);
+      return null;
+    }
+    const json = await res.json();
+    const rawMax = json?.elements?.[0]?.tags?.maxspeed;
+    if (!rawMax) {
+      speedLimitCache.set(key, null);
+      return null;
+    }
+    const numeric = parseInt(String(rawMax).replace(/[^\d]/g, ''), 10);
+    const validLimit = !isNaN(numeric) && numeric >= 10 && numeric <= 150 ? numeric : null;
+    speedLimitCache.set(key, validLimit);
+    return validLimit;
+  } catch {
+    speedLimitCache.set(key, null);
+    return null;
+  }
+}
