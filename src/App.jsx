@@ -16,8 +16,9 @@ import {
 } from './utils/offlineStore';
 import { buildTurnByTurnRouteFromWaypoints } from './utils/turnByTurnEngine';
 import CockpitNavView from './components/CockpitNavView';
+import FreeRideModal from './components/FreeRideModal';
 
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.3.0';
 
 applyMagicLinkIfPresent();
 
@@ -75,6 +76,7 @@ export default function App() {
   const [startingStageId, setStartingStageId] = useState(null);
   const [activeNavStage, setActiveNavStage] = useState(null);
   const [activeNavRoute, setActiveNavRoute] = useState(null);
+  const [showFreeRideModal, setShowFreeRideModal] = useState(false);
 
   useEffect(() => {
     localStorage.setItem('ma_road_speed_margin', String(speedMarginKmh));
@@ -287,6 +289,7 @@ export default function App() {
         currentUserProfile={currentUserProfile}
         stage={activeNavStage}
         routeData={activeNavRoute}
+        onUpdateRouteData={(newRoute) => setActiveNavRoute(newRoute)}
         voiceEnabled={voiceEnabled}
         onToggleVoice={() => setVoiceEnabled((v) => !v)}
         speedMarginKmh={speedMarginKmh}
@@ -397,6 +400,26 @@ export default function App() {
             {authBusy ? '⏳ A entrar...' : 'Entrar no Cockpit'}
           </button>
 
+          <button
+            type="button"
+            onClick={() => setShowFreeRideModal(true)}
+            className="w-full py-3 rounded-xl text-sm font-extrabold text-white shadow flex items-center justify-center gap-2"
+            style={{ background: 'linear-gradient(135deg, #059669, #047857)' }}
+          >
+            ⚡ Giro Livre Rápido (GPS → Morada)
+          </button>
+
+          {showFreeRideModal && (
+            <FreeRideModal
+              onClose={() => setShowFreeRideModal(false)}
+              onStartFreeRide={(stageObj, routeObj) => {
+                setShowFreeRideModal(false);
+                setActiveNavStage(stageObj);
+                setActiveNavRoute(routeObj);
+              }}
+            />
+          )}
+
           {!config.isFromEnv && (
             <div className="text-center pt-1">
               <button
@@ -484,6 +507,28 @@ export default function App() {
       </header>
 
       <main className="flex-1 px-4 pt-4 max-w-lg landscape:max-w-4xl mx-auto w-full space-y-3.5 safe-x">
+        <button
+          type="button"
+          onClick={() => setShowFreeRideModal(true)}
+          className="w-full p-3.5 rounded-2xl text-left flex items-center justify-between gap-3 shadow-md transition active:scale-[0.99]"
+          style={{
+            background: 'linear-gradient(135deg, #11253c, #1e466e)',
+            border: '1.5px solid rgba(214,186,130,0.45)',
+          }}
+        >
+          <div>
+            <div className="text-sm font-black text-white">
+              ⚡ Giro Livre — Navegar para Morada ou Mapa
+            </div>
+            <div className="text-[11.5px] text-sky-200 mt-0.5">
+              Usa o teu GPS atual como partida para qualquer destino fora do roteiro
+            </div>
+          </div>
+          <span className="px-3 py-2 rounded-xl text-xs font-black bg-emerald-600 text-white shrink-0">
+            🧭 Abrir
+          </span>
+        </button>
+
         <div className="df-card p-3.5 flex items-center justify-between gap-2 text-xs">
           <div className="flex items-center gap-2">
             <span className="font-bold" style={{ color: 'var(--muted)' }}>
@@ -584,6 +629,17 @@ export default function App() {
           </div>
         )}
       </main>
+
+      {showFreeRideModal && (
+        <FreeRideModal
+          onClose={() => setShowFreeRideModal(false)}
+          onStartFreeRide={(stageObj, routeObj) => {
+            setShowFreeRideModal(false);
+            setActiveNavStage(stageObj);
+            setActiveNavRoute(routeObj);
+          }}
+        />
+      )}
     </div>
   );
 }

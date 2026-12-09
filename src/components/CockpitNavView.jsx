@@ -8,6 +8,8 @@ import {
   formatRemainingKm,
   formatEtaTime,
   fetchLocalRoadSpeedLimit,
+  minDistanceToPolylineMeters,
+  buildTurnByTurnRouteFromWaypoints,
 } from '../utils/turnByTurnEngine';
 
 const RIDER_COLORS = [
@@ -31,6 +33,7 @@ export default function CockpitNavView({
   currentUserProfile,
   stage,
   routeData,
+  onUpdateRouteData,
   onExitNavigation,
   voiceEnabled,
   onToggleVoice,
@@ -60,6 +63,8 @@ export default function CockpitNavView({
   const groupLayerRef = useRef(null);
   const channelRef = useRef(null);
   const lastBroadcastAtRef = useRef(0);
+  const lastRerouteAtRef = useRef(0);
+  const [rerouting, setRerouting] = useState(false);
 
   const steps = routeData?.steps || [];
   const stopsProgress = routeData?.stopsProgress || [];
@@ -260,6 +265,39 @@ export default function CockpitNavView({
     }
   }, [gpsPos, steps, simMode, simStepIndex]);
 
+
+  // Recálculo automático se sair da rota num Giro Livre (> 65m fora do traçado)
+  useEffect(() => {
+    if (!stage?.isFreeRide || !stage?.freeRideDestination || !gpsPos || simMode || rerouting) {
+      return;
+    }
+    const poly = routeData?.polyline || [];
+    if (poly.length < 2) return;
+
+    const offTrackMeters = minDistanceToPolylineMeters(gpsPos.lat, gpsPos.lon, poly);
+    const now = Date.now();
+    if (offTrackMeters > 65 && now - lastRerouteAtRef.current > 12000) {
+      lastRerouteAtRef.current = now;
+      setRerouting(true);
+      const dest = stage.freeRideDestination;
+      buildTurnByTurnRouteFromWaypoints(
+        [
+          { id: 're-origin', name: 'Posição Atual', latitude: gpsPos.lat, longitude: gpsPos.lon },
+          { id: 're-dest', name: dest.name, latitude: dest.lat, longitude: dest.lon },
+        ],
+        stage
+      )
+        .then((newRoute) => {
+          if (typeof onUpdateRouteData === 'function') {
+            onUpdateRouteData(newRoute);
+            setCurrentStepIdx(0);
+          }
+        })
+        .catch(() => {})
+        .finally(() => setRerouting(false));
+    }
+  }, [gpsPos?.lat, gpsPos?.lon, stage?.isFreeRide, simMode]);
+
   // Consulta o limite de velocidade da estrada atual
   useEffect(() => {
     if (!gpsPos) return;
@@ -336,7 +374,7 @@ export default function CockpitNavView({
     lastSpokenStepIdRef.current = activeStep.id;
     window.speechSynthesis.cancel();
     const distPhrase =
-      distToManeuverMeters > 40 ? `A ${formatManeuverDistance(distToManeuverMeters)}, ` : '';
+      distToManeuverMeters > 40 ? `A ${rerouting ? '🔄 A recalcular...' : formatManeuverDistance(distToManeuverMeters)}, ` : '';
     const roadPhrase = activeStep.roadName ? ` para ${activeStep.roadName}` : '';
     const utter = new SpeechSynthesisUtterance(
       `${distPhrase}${activeStep.shortAction}${roadPhrase}.`
@@ -497,7 +535,7 @@ export default function CockpitNavView({
           {/* Barra superior (visível em Portrait; em Landscape os botões passam para a coluna direita) */}
           <div className="flex landscape:hidden items-center justify-between gap-2 mb-2">
             <span className="text-[11px] font-extrabold uppercase tracking-wider text-amber-300 truncate">
-              Dia {stage?.day_number} · {stage?.title}
+              {stage?.isFreeRide ? '⚡ Giro Livre' : `Dia ${stage?.day_number}`} · {stage?.title}
             </span>
             <div className="flex items-center gap-1.5 shrink-0">
               <button
@@ -551,10 +589,10 @@ export default function CockpitNavView({
               <div className="min-w-0 flex-1">
                 <div className="flex items-center justify-between gap-2">
                   <div className="text-3xl landscape:text-4xl font-black tracking-tight text-emerald-400 leading-none">
-                    {formatManeuverDistance(distToManeuverMeters)}
+                    {rerouting ? '🔄 A recalcular...' : formatManeuverDistance(distToManeuverMeters)}
                   </div>
                   <span className="hidden landscape:inline-block text-[10px] font-extrabold uppercase tracking-wider text-amber-300 truncate max-w-[140px]">
-                    Dia {stage?.day_number}
+                    {stage?.isFreeRide ? '⚡ Livre' : `Dia ${stage?.day_number}`}
                   </span>
                 </div>
                 <div className="text-lg landscape:text-xl font-extrabold text-white leading-tight mt-1 line-clamp-2">

@@ -1,4 +1,4 @@
-# MotoAtlas Road (v1.2.0)
+# MotoAtlas Road (v1.3.0)
 
 Copiloto minimalista **Turn-by-Turn** desenhado para montagem no guiador (otimizado para o ecrã do **iPhone 7 Plus**) e integrado com o **MotoAtlas Studio** e **Supabase**.
 
@@ -17,13 +17,19 @@ Copiloto minimalista **Turn-by-Turn** desenhado para montagem no guiador (otimiz
   - Barra visual de percentagem concluída da etapa, km restantes e hora prevista de chegada (ETA) ao destino final.
   - *Screen Wake Lock* para impedir o bloqueio automático do ecrã durante a condução.
 
-## Pelotão em Tempo Real (v1.2.0)
+## Pelotão em Tempo Real (v1.3.0)
 
 - Utiliza **Supabase Realtime Presence** sobre o canal da viagem (`motoatlas-pelotao-<trip_id>`), sem necessidade de tabelas extra na base de dados.
 - Cada mota publica automaticamente a sua posição GPS, velocidade e identificação (nome/alcunha e modelo/matrícula configurados na Comitiva) com botão rápido para pausar ou retomar a partilha (`📡 Visível` / `🙈 Oculto`).
 - Na vista **🗺️ Mapa**, todas as motas do grupo aparecem em simultâneo com o botão **🎯 Grupo** para enquadrar todo o pelotão e o traçado da etapa.
 
-## Cockpit Horizontal / Landscape (v1.2.0)
+## Cockpit Horizontal / Landscape (v1.3.0)
 
 - Orientação desbloqueada (`orientation: any`) e layout responsivo em **2 colunas lado a lado** (`landscape:grid-cols-12`) otimizado para o **iPhone 7 Plus** montado na horizontal no guiador.
 - Coluna esquerda dedicada à navegação **Turn-by-Turn** + **Próxima Paragem** + **Barra de Progresso e ETA**; coluna direita dedicada ao **Velocímetro GPS**, **Sinal de Limite Local** e **Mapa do Pelotão em tempo real**.
+
+## Giro Livre — Destino Rápido fora do Roteiro (v1.3.0)
+
+- Botão **⚡ Giro Livre** disponível no ecrã principal (e mesmo antes do login) para utilizar o **MotoAtlas Road** como GPS convencional numa volta espontânea.
+- Usa automaticamente a posição GPS atual do iPhone como origem e permite escolher o destino por **pesquisa de morada/local**, **coordenadas**, **destinos recentes** ou **toque direto no mapa**.
+- Inclui **recálculo automático de rota** sempre que te afastares mais de 65 metros do traçado calculado.

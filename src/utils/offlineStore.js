@@ -59,3 +59,29 @@ export function loadStageNavRoute(stageId) {
     return null;
   }
 }
+
+
+const FREE_RIDE_RECENTS_KEY = 'ma_road_free_ride_recents_v1';
+
+export function loadFreeRideRecents() {
+  try {
+    const raw = localStorage.getItem(FREE_RIDE_RECENTS_KEY);
+    return raw ? JSON.parse(raw) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveFreeRideRecent(item) {
+  if (!item || typeof item.lat !== 'number' || typeof item.lon !== 'number') return;
+  try {
+    const existing = loadFreeRideRecents();
+    const filtered = existing.filter(
+      (x) => !(Math.abs(x.lat - item.lat) < 0.0005 && Math.abs(x.lon - item.lon) < 0.0005)
+    );
+    const updated = [{ ...item, savedAt: new Date().toISOString() }, ...filtered].slice(0, 6);
+    localStorage.setItem(FREE_RIDE_RECENTS_KEY, JSON.stringify(updated));
+  } catch (e) {
+    console.warn('Erro ao guardar destino recente:', e);
+  }
+}

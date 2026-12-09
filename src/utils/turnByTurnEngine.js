@@ -248,3 +248,82 @@ export async function fetchLocalRoadSpeedLimit(lat, lon) {
     return null;
   }
 }
+
+
+/**
+ * Pesquisa moradas / locais via Nominatim OpenStreetMap (com suporte direto a coordenadas "lat, lon").
+ */
+export async function searchPlacesNominatim(query, nearCoords = null) {
+  const trimmed = String(query || '').trim();
+  if (!trimmed) return [];
+
+  // Suporte direto a coordenadas coladas (ex: "37.7245, -8.7821")
+  const coordMatch = trimmed.match(/^(-?\d+(?:\.\d+)?)\s*[,;\s]\s*(-?\d+(?:\.\d+)?)$/);
+  if (coordMatch) {
+    const lat = parseFloat(coordMatch[1]);
+    const lon = parseFloat(coordMatch[2]);
+    if (!isNaN(lat) && !isNaN(lon) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180) {
+      return [
+        {
+          id: `coord-${lat}-${lon}`,
+          name: `Coordenadas (${lat.toFixed(5)}, ${lon.toFixed(5)})`,
+          subtitle: 'Ponto GPS exato',
+          lat,
+          lon,
+        },
+      ];
+    }
+  }
+
+  const params = new URLSearchParams({
+    q: trimmed,
+    format: 'jsonv2',
+    addressdetails: '1',
+    limit: '6',
+    'accept-language': 'pt-PT,pt,es,en',
+  });
+
+  if (nearCoords && typeof nearCoords.lat === 'number' && typeof nearCoords.lon === 'number') {
+    const d = 1.2;
+    params.set(
+      'viewbox',
+      `${(nearCoords.lon - d).toFixed(4)},${(nearCoords.lat + d).toFixed(4)},${(
+        nearCoords.lon + d
+      ).toFixed(4)},${(nearCoords.lat - d).toFixed(4)}`
+    );
+  }
+
+  const res = await fetch(`https://nominatim.openstreetmap.org/search?${params.toString()}`);
+  if (!res.ok) {
+    throw new Error('Não foi possível pesquisar a morada.');
+  }
+  const data = await res.json();
+  return (data || []).map((item) => {
+    const parts = String(item.display_name || '').split(',').map((s) => s.trim());
+    const primary = parts.slice(0, 2).join(', ') || item.name || trimmed;
+    const secondary = parts.slice(2, 5).join(', ');
+    return {
+      id: String(item.place_id || `${item.lat}-${item.lon}`),
+      name: primary,
+      subtitle: secondary,
+      lat: parseFloat(item.lat),
+      lon: parseFloat(item.lon),
+    };
+  });
+}
+
+/**
+ * Calcula a distância mínima aproximada (em metros) da posição GPS atual à polyline da rota.
+ */
+export function minDistanceToPolylineMeters(lat, lon, polyline = []) {
+  if (!Array.isArray(polyline) || polyline.length === 0) return 0;
+  let minD = Infinity;
+  // Amostragem rápida a cada 2 pontos para performance fluida no iPhone 7 Plus
+  const stride = polyline.length > 400 ? 2 : 1;
+  for (let i = 0; i < polyline.length; i += stride) {
+    const pt = polyline[i];
+    const d = haversineMeters(lat, lon, pt[0], pt[1]);
+    if (d < minD) minD = d;
+  }
+  return minD;
+}
