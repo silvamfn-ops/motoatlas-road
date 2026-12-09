@@ -287,3 +287,14 @@ html, body {
   -ms-overflow-style: none;
   scrollbar-width: none;
 }
+
+
+.safe-x {
+  padding-left: max(12px, env(safe-area-inset-left));
+  padding-right: max(12px, env(safe-area-inset-right));
+}
+
+.safe-y {
+  padding-top: max(10px, env(safe-area-inset-top));
+  padding-bottom: max(10px, env(safe-area-inset-bottom));
+}

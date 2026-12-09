@@ -50,7 +50,7 @@ export default function CockpitNavView({
   // Pelotão / Grupo em Tempo Real (Supabase Realtime Presence)
   const [shareGroupLive, setShareGroupLive] = useState(true);
   const [groupRiders, setGroupRiders] = useState([]);
-  const [realtimeStatus, setRealtimeStatus] = useState('connecting'); // 'connecting' | 'connected' | 'offline'
+  const [realtimeStatus, setRealtimeStatus] = useState('connecting');
 
   const lastSpokenStepIdRef = useRef('');
   const wakeLockRef = useRef(null);
@@ -70,7 +70,7 @@ export default function CockpitNavView({
   const myDisplayName = currentUserProfile?.displayName || 'Piloto';
   const myBikeLabel = currentUserProfile?.bikeLabel || '';
 
-  // Manter ecrã do iPhone 7 Plus sempre ligado durante a condução
+  // Manter ecrã do iPhone sempre ligado durante a condução
   useEffect(() => {
     let active = true;
     async function requestWakeLock() {
@@ -131,7 +131,7 @@ export default function CockpitNavView({
     return () => navigator.geolocation.clearWatch(watchId);
   }, [simMode]);
 
-  // Modo Simulador (permite testar curvas e partilha de grupo em casa)
+  // Modo Simulador
   useEffect(() => {
     if (!simMode || steps.length === 0) return;
     const st = steps[Math.min(simStepIndex, steps.length - 1)];
@@ -141,7 +141,7 @@ export default function CockpitNavView({
     }
   }, [simMode, simStepIndex, steps]);
 
-  // Subscrição ao Canal Supabase Realtime Presence do Pelotão da Viagem
+  // Subscrição ao Canal Supabase Realtime Presence do Pelotão
   useEffect(() => {
     if (!supabase || !tripId) {
       setRealtimeStatus('offline');
@@ -201,7 +201,7 @@ export default function CockpitNavView({
     };
   }, [supabase, tripId, myKey]);
 
-  // Publica a posição atual da mota no canal do pelotão (a cada ~6s ou quando ativa/desativa)
+  // Publica a posição atual da mota no canal do pelotão
   useEffect(() => {
     const channel = channelRef.current;
     if (!channel || realtimeStatus !== 'connected') return;
@@ -313,7 +313,6 @@ export default function CockpitNavView({
   const effectiveSpeedLimit = roadSpeedLimit || activeStep?.fallbackSpeedLimit || 50;
   const isOverSpeedLimit = currentSpeedKmh > effectiveSpeedLimit + speedMarginKmh;
 
-  // Distância aos companheiros de pelotão
   const ridersWithDistance = groupRiders
     .map((r, idx) => ({
       ...r,
@@ -328,7 +327,7 @@ export default function CockpitNavView({
   const farthestRider =
     ridersWithDistance.length > 0 ? ridersWithDistance[ridersWithDistance.length - 1] : null;
 
-  // Anúncio por Voz PT-PT quando entra numa nova manobra
+  // Anúncio por Voz PT-PT
   useEffect(() => {
     if (!voiceEnabled || !activeStep) return;
     if (lastSpokenStepIdRef.current === activeStep.id) return;
@@ -347,7 +346,7 @@ export default function CockpitNavView({
     window.speechSynthesis.speak(utter);
   }, [activeStep?.id, voiceEnabled]);
 
-  // Inicialização do Mapa Leaflet (Traçado + Paragens + Minha Mota + Grupo em Tempo Real)
+  // Inicialização do Mapa Leaflet e redimensionamento automático ao rodar o telemóvel
   useEffect(() => {
     if (viewMode !== 'map' || !mapElRef.current) return;
 
@@ -402,7 +401,18 @@ export default function CockpitNavView({
 
     mapInstRef.current = map;
 
+    const handleResize = () => {
+      setTimeout(() => {
+        mapInstRef.current?.invalidateSize();
+      }, 150);
+    };
+    window.addEventListener('resize', handleResize);
+    window.addEventListener('orientationchange', handleResize);
+    handleResize();
+
     return () => {
+      window.removeEventListener('resize', handleResize);
+      window.removeEventListener('orientationchange', handleResize);
       if (mapInstRef.current) {
         mapInstRef.current.remove();
         mapInstRef.current = null;
@@ -411,14 +421,12 @@ export default function CockpitNavView({
     };
   }, [viewMode]);
 
-  // Atualiza marcador da própria mota no mapa
   useEffect(() => {
     if (viewMode === 'map' && mapInstRef.current && motoMarkerRef.current && gpsPos) {
       motoMarkerRef.current.setLatLng([gpsPos.lat, gpsPos.lon]);
     }
   }, [gpsPos, viewMode]);
 
-  // Atualiza marcadores das outras motas do pelotão no mapa em tempo real
   useEffect(() => {
     if (viewMode !== 'map' || !groupLayerRef.current) return;
     const layer = groupLayerRef.current;
@@ -461,7 +469,7 @@ export default function CockpitNavView({
       pts.push([r.lat, r.lon]);
     });
     if (pts.length >= 2) {
-      mapInstRef.current.fitBounds(L.latLngBounds(pts), { padding: [55, 55], maxZoom: 16 });
+      mapInstRef.current.fitBounds(L.latLngBounds(pts), { padding: [50, 50], maxZoom: 16 });
     } else if (pts.length === 1) {
       mapInstRef.current.setView(pts[0], 15, { animate: true });
     }
@@ -469,19 +477,25 @@ export default function CockpitNavView({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex flex-col justify-between select-none"
+      className="fixed inset-0 z-50 flex flex-col landscape:grid landscape:grid-cols-12 landscape:gap-2.5 landscape:p-2.5 safe-x select-none overflow-hidden"
       style={{ background: '#09121d', color: '#f8fafc' }}
     >
-      {/* 1. CARTÃO PRINCIPAL TURN-BY-TURN (Curva / Rotunda Atual) */}
-      <div
-        className="px-4 pt-3 pb-3.5 shadow-lg shrink-0"
-        style={{
-          background: 'linear-gradient(135deg, #11253c, #1e4466)',
-          borderBottom: '1px solid rgba(255,255,255,0.14)',
-        }}
-      >
-        <div className="max-w-lg mx-auto">
-          <div className="flex items-center justify-between gap-2 mb-2">
+      {/* =====================================================================
+          COLUNA ESQUERDA (Landscape 7/12) / TOPO (Portrait):
+          1. CARTÃO TURN-BY-TURN + "A SEGUIR"
+          2. PRÓXIMA PARAGEM + BARRA DE PROGRESSO % E ETA (em Landscape)
+         ===================================================================== */}
+      <div className="landscape:col-span-7 flex flex-col justify-between min-h-0 shrink-0 landscape:shrink">
+        {/* Cartão Principal Turn-by-Turn */}
+        <div
+          className="px-4 pt-3 pb-3 landscape:p-3.5 landscape:rounded-2xl shadow-lg"
+          style={{
+            background: 'linear-gradient(135deg, #11253c, #1e4466)',
+            borderBottom: '1px solid rgba(255,255,255,0.14)',
+          }}
+        >
+          {/* Barra superior (visível em Portrait; em Landscape os botões passam para a coluna direita) */}
+          <div className="flex landscape:hidden items-center justify-between gap-2 mb-2">
             <span className="text-[11px] font-extrabold uppercase tracking-wider text-amber-300 truncate">
               Dia {stage?.day_number} · {stage?.title}
             </span>
@@ -490,7 +504,6 @@ export default function CockpitNavView({
                 type="button"
                 onClick={onToggleVoice}
                 className="px-2.5 py-1.5 rounded-lg text-xs font-bold bg-white/10 text-white border border-white/15"
-                title="Voz Turn-by-Turn"
               >
                 {voiceEnabled ? '🔊' : '🔇'}
               </button>
@@ -524,26 +537,31 @@ export default function CockpitNavView({
           {activeStep ? (
             <div className="flex items-center gap-3.5">
               <div
-                className="w-20 h-20 rounded-2xl flex items-center justify-center shrink-0"
+                className="w-20 h-20 landscape:w-24 landscape:h-24 rounded-2xl flex items-center justify-center shrink-0"
                 style={{ background: 'rgba(9,18,29,0.55)', border: '1.5px solid rgba(255,255,255,0.18)' }}
               >
                 <ManeuverGlyph
                   iconKind={activeStep.iconKind}
                   exitNumber={activeStep.exitNumber}
-                  size={66}
+                  size={68}
                   color="#ffffff"
                 />
               </div>
 
               <div className="min-w-0 flex-1">
-                <div className="text-3xl font-black tracking-tight text-emerald-400 leading-none">
-                  {formatManeuverDistance(distToManeuverMeters)}
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-3xl landscape:text-4xl font-black tracking-tight text-emerald-400 leading-none">
+                    {formatManeuverDistance(distToManeuverMeters)}
+                  </div>
+                  <span className="hidden landscape:inline-block text-[10px] font-extrabold uppercase tracking-wider text-amber-300 truncate max-w-[140px]">
+                    Dia {stage?.day_number}
+                  </span>
                 </div>
-                <div className="text-lg font-extrabold text-white leading-tight mt-1">
+                <div className="text-lg landscape:text-xl font-extrabold text-white leading-tight mt-1 line-clamp-2">
                   {activeStep.shortAction}
                 </div>
                 {activeStep.roadName && (
-                  <div className="text-xs font-semibold text-sky-200 truncate mt-0.5">
+                  <div className="text-xs landscape:text-sm font-semibold text-sky-200 truncate mt-0.5">
                     {activeStep.roadName}
                   </div>
                 )}
@@ -566,7 +584,7 @@ export default function CockpitNavView({
                 <ManeuverGlyph
                   iconKind={nextStep.iconKind}
                   exitNumber={nextStep.exitNumber}
-                  size={24}
+                  size={22}
                   color="#cbd5e1"
                 />
                 <span className="text-xs font-bold text-slate-100 truncate">
@@ -580,22 +598,115 @@ export default function CockpitNavView({
             </div>
           )}
         </div>
+
+        {/* Telemetria de Próxima Paragem & Progresso (apenas na Coluna Esquerda em Landscape) */}
+        <div
+          className="hidden landscape:flex flex-col justify-between p-3 rounded-2xl mt-2"
+          style={{ background: '#131e2c', border: '1px solid #223244' }}
+        >
+          {nextRealStop && (
+            <div
+              className="px-3 py-2 rounded-xl flex items-center justify-between gap-2 mb-2"
+              style={{ background: '#1a283a', border: '1px solid #2b3f57' }}
+            >
+              <div className="min-w-0">
+                <div className="text-[10px] font-extrabold uppercase tracking-wider text-amber-300">
+                  📍 Próxima Paragem
+                </div>
+                <div className="text-sm font-bold text-white truncate">{nextRealStop.name}</div>
+              </div>
+              <div className="text-right shrink-0">
+                <div className="text-sm font-black text-sky-300">
+                  {formatRemainingKm(distToNextStopMeters)}
+                </div>
+                <div className="text-[11px] font-semibold text-slate-400">
+                  ETA {etaNextStopStr}
+                </div>
+              </div>
+            </div>
+          )}
+
+          <div className="space-y-1">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-extrabold text-emerald-400">
+                {progressPercent}% concluído{' '}
+                <span className="text-slate-400 font-semibold">
+                  ({formatRemainingKm(remainingTotalMeters)} restantes)
+                </span>
+              </span>
+              <span className="font-extrabold text-white">
+                🏁 Chegada {etaFinalStr}
+              </span>
+            </div>
+            <div className="w-full h-2.5 rounded-full overflow-hidden bg-slate-800 border border-slate-700">
+              <div
+                className="h-full rounded-full transition-all duration-500"
+                style={{
+                  width: `${progressPercent}%`,
+                  background: 'linear-gradient(90deg, #10b981, #5b9bd5)',
+                }}
+              />
+            </div>
+          </div>
+        </div>
       </div>
 
-      {/* 2. ÁREA CENTRAL: VELOCÍMETRO + SINAL DE LIMITE (ou Mapa do Pelotão em Tempo Real) */}
-      <div className="flex-1 flex flex-col justify-center px-4 py-2 max-w-lg mx-auto w-full min-h-0">
+      {/* =====================================================================
+          COLUNA DIREITA (Landscape 5/12) / CENTRO (Portrait):
+          VELOCÍMETRO + SINAL DE LIMITE + PELOTÃO + CONTROLOS (ou Mapa em Tempo Real)
+         ===================================================================== */}
+      <div className="flex-1 landscape:col-span-5 flex flex-col justify-between px-4 py-2 landscape:p-0 min-h-0">
+        {/* Barra de Controlos Superiores em Landscape */}
+        <div className="hidden landscape:flex items-center justify-between gap-1.5 mb-2 shrink-0">
+          <button
+            type="button"
+            onClick={onToggleVoice}
+            className="px-2.5 py-2 rounded-xl text-xs font-bold bg-slate-800 text-white border border-slate-700"
+            title="Voz Turn-by-Turn"
+          >
+            {voiceEnabled ? '🔊 Voz' : '🔇 Mudo'}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setViewMode(viewMode === 'cockpit' ? 'map' : 'cockpit')}
+            className="flex-1 py-2 px-2.5 rounded-xl text-xs font-extrabold text-white flex items-center justify-center gap-1.5 border border-slate-700"
+            style={{ background: viewMode === 'map' ? '#1E466E' : '#131e2c' }}
+          >
+            <span>{viewMode === 'cockpit' ? '🗺️ Mapa Pelotão' : '🧭 Velocímetro'}</span>
+            {ridersWithDistance.length > 0 && (
+              <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-emerald-500 text-slate-950 font-black">
+                +{ridersWithDistance.length}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+                window.speechSynthesis.cancel();
+              }
+              onExitNavigation();
+            }}
+            className="px-3 py-2 rounded-xl text-xs font-extrabold bg-red-600/90 text-white"
+          >
+            Sair
+          </button>
+        </div>
+
         {viewMode === 'map' ? (
-          <div className="relative flex-1 w-full rounded-2xl overflow-hidden border border-slate-700">
+          <div className="relative flex-1 w-full rounded-2xl overflow-hidden border border-slate-700 min-h-0">
             <div ref={mapElRef} className="w-full h-full" />
 
             {/* Barra Superior Flutuante: Estado do Pelotão & Partilha GPS */}
             <div
-              className="absolute top-2.5 left-2.5 right-2.5 z-[400] px-3 py-2 rounded-2xl flex items-center justify-between gap-2 shadow-lg"
+              className="absolute top-2 left-2 right-2 z-[400] px-2.5 py-1.5 rounded-xl flex items-center justify-between gap-1.5 shadow-lg"
               style={{ background: 'rgba(13,21,32,0.92)', border: '1px solid rgba(255,255,255,0.16)' }}
             >
               <div className="min-w-0">
-                <div className="text-[11px] font-extrabold text-amber-300 flex items-center gap-1.5">
-                  <span>🏍️ Pelotão ({ridersWithDistance.length + 1} motas)</span>
+                <div className="text-[10.5px] font-extrabold text-amber-300 flex items-center gap-1">
+                  <span>🏍️ Pelotão ({ridersWithDistance.length + 1})</span>
                   <span
                     className="inline-block w-2 h-2 rounded-full"
                     style={{
@@ -603,9 +714,9 @@ export default function CockpitNavView({
                     }}
                   />
                 </div>
-                <div className="text-[10.5px] text-slate-300 truncate">
+                <div className="text-[10px] text-slate-300 truncate">
                   {ridersWithDistance.length === 0
-                    ? 'A aguardar outras motas da viagem...'
+                    ? 'A aguardar grupo...'
                     : ridersWithDistance
                         .map(
                           (r) =>
@@ -617,63 +728,61 @@ export default function CockpitNavView({
                 </div>
               </div>
 
-              <div className="flex items-center gap-1.5 shrink-0">
+              <div className="flex items-center gap-1 shrink-0">
                 {ridersWithDistance.length > 0 && (
                   <button
                     type="button"
                     onClick={handleFitAllPeloton}
-                    className="px-2.5 py-1.5 rounded-xl text-[11px] font-bold bg-sky-700 text-white"
-                    title="Enquadrar todas as motas no mapa"
+                    className="px-2 py-1 rounded-lg text-[10.5px] font-bold bg-sky-700 text-white"
                   >
-                    🎯 Grupo
+                    🎯
                   </button>
                 )}
                 <button
                   type="button"
                   onClick={() => setShareGroupLive((v) => !v)}
-                  className="px-2.5 py-1.5 rounded-xl text-[11px] font-bold"
+                  className="px-2 py-1 rounded-lg text-[10.5px] font-bold"
                   style={
                     shareGroupLive
                       ? { background: '#059669', color: '#fff' }
                       : { background: '#334155', color: '#cbd5e1' }
                   }
-                  title="Ativar ou pausar partilha da minha posição"
                 >
-                  {shareGroupLive ? '📡 Visível' : '🙈 Oculto'}
+                  {shareGroupLive ? '📡' : '🙈'}
                 </button>
               </div>
             </div>
 
             {/* Velocímetro flutuante compacto sobre o mapa */}
             <div
-              className={`absolute bottom-3 left-3 z-[400] px-3 py-2 rounded-2xl flex items-center gap-3 shadow-lg ${
+              className={`absolute bottom-2.5 left-2.5 z-[400] px-2.5 py-1.5 rounded-xl flex items-center gap-2.5 shadow-lg ${
                 isOverSpeedLimit ? 'speed-limit-exceeded' : ''
               }`}
               style={{ background: 'rgba(13,21,32,0.92)', border: '1.5px solid #334155' }}
             >
               <div>
-                <div className="text-2xl font-black leading-none">{currentSpeedKmh}</div>
-                <div className="text-[10px] font-bold text-slate-400">km/h</div>
+                <div className="text-xl font-black leading-none">{currentSpeedKmh}</div>
+                <div className="text-[9px] font-bold text-slate-400">km/h</div>
               </div>
               <div
-                className="w-11 h-11 rounded-full bg-white text-slate-950 flex items-center justify-center font-black text-base shrink-0"
-                style={{ border: '4px solid #dc2626' }}
+                className="w-10 h-10 rounded-full bg-white text-slate-950 flex items-center justify-center font-black text-sm shrink-0"
+                style={{ border: '3.5px solid #dc2626' }}
               >
                 {effectiveSpeedLimit}
               </div>
             </div>
           </div>
         ) : (
-          <div className="flex flex-col items-center justify-center gap-3 my-auto">
+          <div className="flex-1 flex flex-col justify-between gap-2 my-auto landscape:my-0 min-h-0">
             {gpsError && !simMode && (
-              <div className="px-3 py-1.5 rounded-xl text-xs font-bold bg-amber-500/20 text-amber-200 border border-amber-400/30 text-center">
+              <div className="px-3 py-1 rounded-xl text-[11px] font-bold bg-amber-500/20 text-amber-200 border border-amber-400/30 text-center">
                 📡 {gpsError}
               </div>
             )}
 
             {/* Bloco Velocidade Atual vs. Sinal de Limite */}
             <div
-              className={`w-full rounded-3xl p-4 flex items-center justify-around gap-3 transition ${
+              className={`flex-1 w-full rounded-3xl landscape:rounded-2xl p-4 landscape:p-3 flex items-center justify-around gap-2 transition ${
                 isOverSpeedLimit ? 'speed-limit-exceeded' : ''
               }`}
               style={{
@@ -681,13 +790,12 @@ export default function CockpitNavView({
                 border: '1.5px solid #223244',
               }}
             >
-              {/* Velocidade GPS da Mota */}
               <div className="text-center">
                 <div className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">
                   Velocidade
                 </div>
                 <div
-                  className="text-6xl font-black tracking-tight leading-none mt-1"
+                  className="text-6xl landscape:text-5xl font-black tracking-tight leading-none mt-1"
                   style={{ color: isOverSpeedLimit ? '#f87171' : '#ffffff' }}
                 >
                   {currentSpeedKmh}
@@ -695,77 +803,76 @@ export default function CockpitNavView({
                 <div className="text-xs font-bold text-slate-400 mt-1">km/h</div>
               </div>
 
-              {/* Sinal de Trânsito de Limite Local */}
               <div className="flex flex-col items-center">
                 <div
-                  className="w-24 h-24 rounded-full bg-white text-slate-950 flex items-center justify-center shadow-lg"
-                  style={{ border: '8px solid #dc2626' }}
+                  className="w-24 h-24 landscape:w-20 landscape:h-20 rounded-full bg-white text-slate-950 flex items-center justify-center shadow-lg"
+                  style={{ border: '7px solid #dc2626' }}
                 >
-                  <span className="text-3xl font-black tracking-tighter">
+                  <span className="text-3xl landscape:text-2xl font-black tracking-tighter">
                     {effectiveSpeedLimit}
                   </span>
                 </div>
                 <span
-                  className="text-[10.5px] font-extrabold uppercase mt-1.5"
+                  className="text-[10px] font-extrabold uppercase mt-1.5 text-center"
                   style={{ color: isOverSpeedLimit ? '#fca5a5' : '#94a3b8' }}
                 >
-                  {isOverSpeedLimit ? '⚠️ ACIMA DO LIMITE!' : 'Limite Local'}
+                  {isOverSpeedLimit ? '⚠️ ACIMA LIMITE' : 'Limite Local'}
                 </span>
               </div>
             </div>
 
-            {/* Indicador compacto de Pelotão no Cockpit (abre mapa do grupo com 1 toque) */}
+            {/* Cartão Compacto do Pelotão */}
             <button
               type="button"
               onClick={() => setViewMode('map')}
-              className="w-full px-3.5 py-2 rounded-2xl flex items-center justify-between text-xs transition"
+              className="w-full px-3 py-2 rounded-2xl flex items-center justify-between text-xs transition shrink-0"
               style={{ background: '#131e2c', border: '1px solid #223244' }}
             >
-              <span className="font-bold text-slate-200">
-                🏍️ Pelotão:{' '}
+              <span className="font-bold text-slate-200 truncate">
+                🏍️{' '}
                 {ridersWithDistance.length === 0
                   ? shareGroupLive
-                    ? 'A partilhar tua posição (aguarda grupo)'
-                    : 'Partilha GPS pausada'
-                  : `${ridersWithDistance.length} mota(s) ativa(s) · mais distante a ${formatRemainingKm(
+                    ? 'Pelotão: a partilhar GPS'
+                    : 'Pelotão: GPS pausado'
+                  : `${ridersWithDistance.length} mota(s) · máx ${formatRemainingKm(
                       farthestRider?.distanceMeters || 0
                     )}`}
               </span>
-              <span className="font-bold text-sky-400 shrink-0">Ver Mapa →</span>
+              <span className="font-bold text-sky-400 shrink-0 ml-1">Mapa →</span>
             </button>
 
             {/* Controlo rápido de Simulação */}
-            <div className="flex items-center gap-2">
+            <div className="flex items-center justify-center gap-1.5 shrink-0">
               <button
                 type="button"
                 onClick={() => {
                   setSimMode(!simMode);
                   setSimStepIndex(0);
                 }}
-                className="px-3 py-1 rounded-lg text-[11px] font-bold"
+                className="px-2.5 py-1 rounded-lg text-[10.5px] font-bold"
                 style={{
                   background: simMode ? 'rgba(214,186,130,0.22)' : 'rgba(255,255,255,0.06)',
                   color: simMode ? '#f3dfae' : '#94a3b8',
                   border: '1px solid rgba(255,255,255,0.1)',
                 }}
               >
-                {simMode ? '🧪 Simulador Ativo (Sair)' : '🧪 Simular Curvas'}
+                {simMode ? '🧪 Sair Simulador' : '🧪 Simular Curvas'}
               </button>
               {simMode && (
                 <>
                   <button
                     type="button"
                     onClick={() => setSimStepIndex((i) => Math.max(0, i - 1))}
-                    className="px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-800 text-white"
+                    className="px-2 py-1 rounded-lg text-[11px] font-bold bg-slate-800 text-white"
                   >
-                    ◀ Ant.
+                    ◀
                   </button>
                   <button
                     type="button"
                     onClick={() => setSimStepIndex((i) => Math.min(steps.length - 1, i + 1))}
-                    className="px-2.5 py-1 rounded-lg text-xs font-bold bg-emerald-700 text-white"
+                    className="px-2 py-1 rounded-lg text-[11px] font-bold bg-emerald-700 text-white"
                   >
-                    Próx. Curva ▶
+                    ▶
                   </button>
                 </>
               )}
@@ -774,9 +881,11 @@ export default function CockpitNavView({
         )}
       </div>
 
-      {/* 3. RODAPÉ DE TELEMETRIA: PRÓXIMA PARAGEM + BARRA % ETAPA + HORA DE CHEGADA */}
+      {/* =====================================================================
+          RODAPÉ DE TELEMETRIA (Apenas em Portrait — em Landscape já está à esquerda)
+         ===================================================================== */}
       <div
-        className="px-4 pt-3 pb-3.5 shrink-0"
+        className="landscape:hidden px-4 pt-3 pb-3.5 shrink-0"
         style={{
           background: '#131e2c',
           borderTop: '1px solid #223244',

@@ -17,7 +17,7 @@ import {
 import { buildTurnByTurnRouteFromWaypoints } from './utils/turnByTurnEngine';
 import CockpitNavView from './components/CockpitNavView';
 
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.2.0';
 
 applyMagicLinkIfPresent();
 
@@ -420,7 +420,7 @@ export default function App() {
   return (
     <div className="min-h-screen flex flex-col pb-8">
       <header className="df2-header px-4 py-3.5 sticky top-0 z-30">
-        <div className="max-w-lg mx-auto space-y-2.5">
+        <div className="max-w-lg landscape:max-w-4xl mx-auto space-y-2.5 safe-x">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2.5">
               <div className="df2-brandmark">
@@ -483,7 +483,7 @@ export default function App() {
         </div>
       </header>
 
-      <main className="flex-1 px-4 pt-4 max-w-lg mx-auto w-full space-y-3.5">
+      <main className="flex-1 px-4 pt-4 max-w-lg landscape:max-w-4xl mx-auto w-full space-y-3.5 safe-x">
         <div className="df-card p-3.5 flex items-center justify-between gap-2 text-xs">
           <div className="flex items-center gap-2">
             <span className="font-bold" style={{ color: 'var(--muted)' }}>
@@ -518,7 +518,8 @@ export default function App() {
             </p>
           </div>
         ) : (
-          stages.map((st) => {
+          <div className="grid grid-cols-1 landscape:grid-cols-2 gap-3.5">
+          {stages.map((st) => {
             const wps = waypointsByStage[st.id] || [];
             const realStopsCount = wps.filter((w) => !w.is_via_point).length;
             const hasOfflineCache = Boolean(loadStageNavRoute(st.id));
@@ -579,7 +580,8 @@ export default function App() {
                 </button>
               </div>
             );
-          })
+          })}
+          </div>
         )}
       </main>
     </div>
