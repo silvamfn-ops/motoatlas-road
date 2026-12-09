@@ -123,6 +123,7 @@ function RadialSpeedArc({ speedKmh = 0, limitKmh = 50, isOver = false, isSunMode
 
 export default function CockpitNavView({
   tripId,
+  isOnline = true,
   currentUserProfile,
   stage,
   stageWaypoints = [],
@@ -991,21 +992,59 @@ export default function CockpitNavView({
       alert('Sem sinal GPS atual para marcar o estacionamento.');
       return;
     }
+    const nowIso = new Date().toISOString();
     const pinObj = {
       label: stage?.destination_name
         ? `Motas Estacionadas — ${stage.destination_name}`
         : `Motas Estacionadas — ${stage?.title || 'Paragem'}`,
-      latitude: pos.lat,
-      longitude: pos.lon,
-      accuracy: pos.accuracy || 0,
-      note: `Marcado via MotoAtlas Road por ${myDisplayName}`,
+      latitude: Number(pos.lat),
+      longitude: Number(pos.lon),
+      accuracy: pos.accuracy ? Math.round(pos.accuracy) : null,
+      note: `Marcado via MotoAtlas Road por ${myDisplayName}${myBikeLabel ? ` (${myBikeLabel})` : ''}`,
       photo: '',
-      savedAt: new Date().toISOString(),
+      savedAt: nowIso,
+      updatedBy: myDisplayName,
+      sourceApp: 'road',
+      stageId: stage?.id && !stage?.isFreeRide ? stage.id : null,
       isPlanned: false,
     };
+
+    // 1. Cache local imediata
     if (tripId) {
       saveSharedParkedMotoPin(tripId, pinObj);
     }
+
+    // 2. Persistência na tabela partilhada trip_parked_vehicles (sincroniza com MotoAtlas Tour v1.2.2+)
+    let dbSynced = false;
+    if (supabase && tripId && isOnline && isNetworkOnline) {
+      try {
+        const { error } = await supabase.from('trip_parked_vehicles').upsert(
+          {
+            trip_id: tripId,
+            stage_id: pinObj.stageId,
+            latitude: pinObj.latitude,
+            longitude: pinObj.longitude,
+            accuracy: pinObj.accuracy,
+            label: pinObj.label,
+            note: pinObj.note,
+            photo_data: '',
+            updated_by: myDisplayName,
+            source_app: 'road',
+            updated_at: nowIso,
+          },
+          { onConflict: 'trip_id' }
+        );
+        if (!error) {
+          dbSynced = true;
+        } else {
+          console.warn('Erro ao gravar trip_parked_vehicles no Supabase:', error.message);
+        }
+      } catch (err) {
+        console.warn('Falha de rede ao sincronizar mota estacionada:', err);
+      }
+    }
+
+    // 3. Broadcast Realtime no canal do pelotão (para quem já tem o Road aberto)
     if (channelRef.current && realtimeStatus === 'connected') {
       await channelRef.current.send({
         type: 'broadcast',
@@ -1017,7 +1056,12 @@ export default function CockpitNavView({
         },
       });
     }
-    setParkedConfirmToast('🅿️ Posição da mota gravada e partilhada com o MotoAtlas Tour!');
+
+    setParkedConfirmToast(
+      dbSynced
+        ? '🅿️ Estacionamento gravado na nuvem e sincronizado com o MotoAtlas Tour!'
+        : '🅿️ Posição da mota gravada localmente e enviada ao pelotão!'
+    );
     setTimeout(() => setParkedConfirmToast(''), 4500);
   }
 

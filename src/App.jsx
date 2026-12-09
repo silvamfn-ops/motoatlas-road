@@ -20,7 +20,7 @@ import FreeRideModal from './components/FreeRideModal';
 import { getSavedGeminiKey, saveGeminiKey, clearGeminiKey } from './utils/aiRoadCopilot';
 import { prefetchCorridorTiles } from './utils/mapTilePrefetcher';
 
-const APP_VERSION = '1.8.1';
+const APP_VERSION = '1.8.2';
 
 applyMagicLinkIfPresent();
 
@@ -332,6 +332,7 @@ export default function App() {
     return (
       <CockpitNavView
         tripId={selectedTripId}
+        isOnline={isOnline}
         currentUserProfile={currentUserProfile}
         stage={activeNavStage}
         stageWaypoints={waypointsByStage[activeNavStage.id] || []}
