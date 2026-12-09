@@ -356,10 +356,24 @@ html, body {
 
 /* Waze-style Dark Slate Night Map Tiles (rich dark blue-grey background + crisp bright roads) */
 .hud-night-tiles {
-  background: #17212b !important;
+  background: #131b24 !important;
 }
 .hud-night-tiles .leaflet-tile-pane {
-  filter: invert(100%) hue-rotate(195deg) brightness(86%) contrast(112%) saturate(145%);
+  filter: invert(100%) hue-rotate(195deg) brightness(86%) contrast(114%) saturate(145%) !important;
+}
+
+/* Impedir zoom nativo de duplo toque no iOS Safari para ativar Foco Ecrã Inteiro instantaneamente */
+.cockpit-touch-zone {
+  touch-action: manipulation;
+  -webkit-touch-callout: none;
+}
+
+/* Grelha assimétrica 38% / 62% em landscape quando o Modo Mapa Pelotão está ativo */
+@media (orientation: landscape) {
+  .landscape-map-split-grid {
+    display: grid !important;
+    grid-template-columns: 38% minmax(0, 1fr) !important;
+  }
 }
 
 /* Subtle top/bottom vignette on the 2.5D map viewport */

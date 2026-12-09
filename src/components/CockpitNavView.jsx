@@ -989,320 +989,443 @@ export default function CockpitNavView({
   const isSunMode = cockpitTheme === 'sun';
   const isFullscreenTbt = fullscreenZone === 'tbt';
   const isFullscreenMap = fullscreenZone === 'map' && viewMode === 'map';
+  const isMapSplitLandscape = fullscreenZone === 'none' && viewMode === 'map';
 
   return (
     <div
       className={`fixed inset-0 z-50 flex flex-col ${
-        isSunMode ? 'cockpit-sun-mode' : ''
+        isSunMode && !isFullscreenTbt ? 'cockpit-sun-mode' : ''
       } ${
         fullscreenZone === 'none'
-          ? 'landscape:grid landscape:grid-cols-12 landscape:gap-2.5 landscape:p-2.5'
+          ? isMapSplitLandscape
+            ? 'landscape-map-split-grid landscape:gap-2.5 landscape:p-2.5'
+            : 'landscape:grid landscape:grid-cols-12 landscape:gap-2.5 landscape:p-2.5'
           : 'p-2'
       } safe-x select-none overflow-hidden`}
       style={{
-        background: isSunMode
+        background: isFullscreenTbt
+          ? '#000000'
+          : isSunMode
           ? '#e2e8f0'
+          : isMapSplitLandscape
+          ? '#05070a'
           : 'radial-gradient(circle at 20% 10%, #10243e 0%, #070e18 65%, #040810 100%)',
-        color: isSunMode ? '#0f172a' : '#f8fafc',
+        color: isSunMode && !isFullscreenTbt ? '#0f172a' : '#f8fafc',
       }}
     >
       {/* =====================================================================
-          COLUNA ESQUERDA (Landscape 7/12 ou Ecrã Inteiro TBT) / TOPO (Portrait):
-          Duplo toque/clique expande ou restaura o ecrã inteiro
+          COLUNA ESQUERDA (38% em Mapa Pelotão | 7/12 em Velocímetro | 100% Ecrã Inteiro)
+          Duplo toque/clique expande ou restaura o Modo Foco Ecrã Inteiro (#000000)
          ===================================================================== */}
       {!isFullscreenMap && (
       <div
         onDoubleClick={handleToggleFullscreenTbt}
         onTouchEnd={handleTouchTapTbt}
-        title="Duplo toque para Ecrã Inteiro Turn-by-Turn"
-        className={`${
-          isFullscreenTbt ? 'flex-1 w-full h-full' : 'landscape:col-span-7 shrink-0 landscape:shrink'
+        title="Duplo toque para Modo Foco Ecrã Inteiro"
+        className={`cockpit-touch-zone ${
+          isFullscreenTbt
+            ? 'flex-1 w-full h-full'
+            : isMapSplitLandscape
+            ? 'shrink-0 landscape:shrink h-full'
+            : 'landscape:col-span-7 shrink-0 landscape:shrink'
         } flex flex-col justify-between min-h-0 cursor-pointer`}
       >
-        {/* Cartão Principal Turn-by-Turn (Glassmorphism HUD) */}
-        <div className="px-4 pt-3 pb-3 landscape:p-3.5 landscape:rounded-2xl hud-glass-tbt">
-          {/* Barra superior (visível em Portrait; em Landscape os botões passam para a coluna direita) */}
-          <div className="flex landscape:hidden items-center justify-between gap-2 mb-2">
-            <span className="text-[11px] font-extrabold uppercase tracking-wider text-amber-300 truncate">
-              {stage?.isFreeRide ? '⚡ Giro Livre' : `Dia ${stage?.day_number}`} · {stage?.title}
-            </span>
-            <div className="flex items-center gap-1.5 shrink-0">
-              {!isNetworkOnline && (
-                <span className="px-2 py-1 rounded-lg text-[10px] font-black bg-amber-500/25 text-amber-300 border border-amber-400/40">
-                  🚇 Túnel/Offline
-                </span>
-              )}
-              {!stage?.isFreeRide && (
-                <button
-                  type="button"
-                  disabled={rerouting}
-                  onClick={() => handleRecalculatePlannedStageDetour(true)}
-                  className="px-2.5 py-1.5 rounded-lg text-xs font-extrabold text-white border border-amber-400/40 disabled:opacity-50"
-                  style={{ background: offRouteMeters > 350 ? '#d97706' : 'rgba(255,255,255,0.1)' }}
-                  title="Recalcular desvio até ao próximo waypoint"
-                >
-                  {rerouting ? '⏳' : '🚧 Desvio'}
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => setShowSosModal(true)}
-                className="px-2.5 py-1.5 rounded-lg text-xs font-black bg-red-600 text-white shadow"
-              >
-                🆘 SOS
-              </button>
-              <button
-                type="button"
-                onClick={() => setCockpitTheme((t) => (t === 'hud' ? 'sun' : 'hud'))}
-                className="px-2 py-1.5 rounded-lg text-xs font-bold bg-white/10 text-white border border-white/15"
-                title="Alternar tema Cockpit Nocturno HUD / Modo Sol Forte"
-              >
-                {isSunMode ? '🌙' : '☀️'}
-              </button>
-              <button
-                type="button"
-                onClick={onToggleVoice}
-                className="px-2.5 py-1.5 rounded-lg text-xs font-bold bg-white/10 text-white border border-white/15"
-              >
-                {voiceEnabled ? '🔊' : '🔇'}
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewMode(viewMode === 'cockpit' ? 'map' : 'cockpit')}
-                className="px-2.5 py-1.5 rounded-lg text-xs font-bold bg-white/10 text-white border border-white/15 flex items-center gap-1"
-              >
-                <span>{viewMode === 'cockpit' ? '🗺️ Mapa' : '🧭 Cockpit'}</span>
-                {ridersWithDistance.length > 0 && (
-                  <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-emerald-500 text-slate-950 font-black">
-                    +{ridersWithDistance.length}
-                  </span>
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-                    window.speechSynthesis.cancel();
-                  }
-                  onExitNavigation();
-                }}
-                className="px-2.5 py-1.5 rounded-lg text-xs font-bold bg-red-600/85 text-white"
-              >
-                Sair
-              </button>
-            </div>
-          </div>
-
-          {activeStep ? (
-            <div className="flex items-center gap-3.5">
-              <div
-                className="w-20 h-20 landscape:w-24 landscape:h-24 rounded-2xl flex items-center justify-center shrink-0"
-                style={{ background: 'rgba(9,18,29,0.55)', border: '1.5px solid rgba(255,255,255,0.18)' }}
-              >
-                <ManeuverGlyph
-                  iconKind={activeStep.iconKind}
-                  exitNumber={activeStep.exitNumber}
-                  size={68}
-                  color="#ffffff"
-                />
-              </div>
-
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="text-3xl landscape:text-4xl font-black tracking-tight text-emerald-400 leading-none">
-                    {rerouting ? '🔄 A recalcular...' : formatManeuverDistance(distToManeuverMeters)}
+        {isFullscreenTbt ? (
+          /* =====================================================================
+              AJUSTE 3: MODO VELOCÍMETRO ECRÃ INTEIRO (FOCO TOTAL EM CONDUÇÃO)
+              - Fundo 100% preto puro (#000000)
+              - Apenas: 1) Indicação imediata gigante; 2) "A seguir"; 3) % concluído
+              - Sem botões extra, sem velocímetro/clima/paragens; duplo toque regressa
+             ===================================================================== */
+          <div
+            className="flex-1 w-full h-full flex flex-col justify-between p-4 sm:p-6"
+            style={{ background: '#000000' }}
+          >
+            {/* 1. Indicação Imediata Gigante (Seta + Distância + Manobra/Rua) */}
+            <div className="flex-1 flex items-center gap-5 sm:gap-8 min-h-0">
+              {activeStep ? (
+                <>
+                  <div
+                    className="w-32 h-32 sm:w-44 sm:h-44 rounded-3xl flex items-center justify-center shrink-0"
+                    style={{ background: '#090d14', border: '2px solid #1e293b' }}
+                  >
+                    <ManeuverGlyph
+                      iconKind={activeStep.iconKind}
+                      exitNumber={activeStep.exitNumber}
+                      size={128}
+                      color="#ffffff"
+                    />
                   </div>
-                  <div className="flex items-center gap-1.5">
-                    {isFullscreenTbt && (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setFullscreenZone('none');
-                        }}
-                        className="px-2.5 py-1 rounded-lg text-[11px] font-extrabold bg-white/15 text-white border border-white/25"
-                      >
-                        ⤢ Dividir Ecrã
-                      </button>
+
+                  <div className="min-w-0 flex-1 flex flex-col justify-center">
+                    <div className="text-6xl sm:text-8xl font-black tracking-tight text-emerald-400 leading-none">
+                      {rerouting ? '🔄 ...' : formatManeuverDistance(distToManeuverMeters)}
+                    </div>
+                    <div className="text-3xl sm:text-5xl font-black text-white leading-tight mt-2 line-clamp-2">
+                      {activeStep.shortAction}
+                    </div>
+                    {activeStep.roadName && (
+                      <div className="text-xl sm:text-2xl font-bold text-sky-300 truncate mt-1.5">
+                        {activeStep.roadName}
+                      </div>
                     )}
-                    <span className="hidden landscape:inline-block text-[10px] font-extrabold uppercase tracking-wider text-amber-300 truncate max-w-[140px]">
-                      {stage?.isFreeRide ? '⚡ Livre' : `Dia ${stage?.day_number}`}
-                    </span>
                   </div>
-                </div>
-                <div className="text-lg landscape:text-xl font-extrabold text-white leading-tight mt-1 line-clamp-2">
-                  {activeStep.shortAction}
-                </div>
-                {activeStep.roadName && (
-                  <div className="text-xs landscape:text-sm font-semibold text-sky-200 truncate mt-0.5">
-                    {activeStep.roadName}
-                  </div>
-                )}
-              </div>
+                </>
+              ) : (
+                <div className="text-2xl font-bold text-slate-300">A calcular manobras...</div>
+              )}
             </div>
-          ) : (
-            <div className="text-sm font-bold text-slate-300 py-4">A calcular manobras...</div>
-          )}
 
-          {/* Aviso de Desvio Grave (> 350m fora da rota planeada) — nunca apaga o roteiro sem confirmação */}
-          {!stage?.isFreeRide &&
-            offRouteMeters > 350 &&
-            Date.now() - detourBannerDismissedAt > 30000 && (
+            {/* 2. Próxima Indicação ("A seguir") */}
+            {nextStep && (
               <div
-                className="mt-2.5 px-3 py-2 rounded-xl flex items-center justify-between gap-2"
-                style={{ background: 'rgba(180, 83, 9, 0.85)', border: '1.5px solid #fbbf24' }}
+                className="px-5 py-3.5 rounded-2xl flex items-center justify-between gap-4 my-3 shrink-0"
+                style={{ background: '#0a0f17', border: '1.5px solid #1e293b' }}
               >
-                <div className="min-w-0">
-                  <div className="text-[11px] font-black uppercase text-amber-200">
-                    ⚠️ Fora da rota ({formatRemainingKm(offRouteMeters)})
-                  </div>
-                  <div className="text-[11px] text-white truncate">
-                    Via cortada ou engano? Recalcular até ao próximo ponto?
-                  </div>
+                <div className="flex items-center gap-3.5 min-w-0">
+                  <span className="text-base sm:text-lg font-black uppercase tracking-wider text-slate-400 shrink-0">
+                    A seguir:
+                  </span>
+                  <ManeuverGlyph
+                    iconKind={nextStep.iconKind}
+                    exitNumber={nextStep.exitNumber}
+                    size={38}
+                    color="#f8fafc"
+                  />
+                  <span className="text-xl sm:text-2xl font-extrabold text-white truncate">
+                    {nextStep.shortAction}
+                    {nextStep.roadName ? ` (${nextStep.roadName})` : ''}
+                  </span>
                 </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    disabled={rerouting}
-                    onClick={() => handleRecalculatePlannedStageDetour(true)}
-                    className="px-2.5 py-1.5 rounded-lg text-xs font-black bg-emerald-600 text-white shadow"
-                  >
-                    {rerouting ? '⏳...' : '🔄 Recalcular'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setDetourBannerDismissedAt(Date.now())}
-                    className="px-2 py-1.5 rounded-lg text-xs font-bold bg-black/40 text-amber-100"
-                    title="Ignorar e manter rota original"
-                  >
-                    ✕
-                  </button>
-                </div>
+                <span className="text-xl sm:text-2xl font-mono font-black text-amber-300 shrink-0">
+                  +{formatManeuverDistance(activeStep?.distance || 0)}
+                </span>
               </div>
             )}
 
-          {isFullscreenTbt && (
-            <div
-              className="mt-3 px-4 py-3 rounded-2xl flex items-center justify-between gap-3"
-              style={{ background: 'rgba(9,18,29,0.75)', border: '1.5px solid rgba(255,255,255,0.16)' }}
-            >
-              <div className="flex items-baseline gap-2">
-                <span
-                  className="text-5xl font-black leading-none"
-                  style={{ color: isOverSpeedLimit ? '#f87171' : '#ffffff' }}
-                >
-                  {currentSpeedKmh}
+            {/* 3. Percentagem de Percurso Concluído (barra e %) */}
+            <div className="shrink-0 pt-1">
+              <div className="flex items-center justify-between text-lg sm:text-xl mb-1.5">
+                <span className="font-black text-emerald-400">
+                  {progressPercent}% concluído
                 </span>
-                <span className="text-xs font-bold text-slate-400">km/h</span>
+                <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                  Duplo toque para modo normal
+                </span>
               </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setViewMode('map');
-                    setFullscreenZone('map');
-                  }}
-                  className="px-3 py-2 rounded-xl text-xs font-extrabold bg-sky-700 text-white"
-                >
-                  🗺️ Mapa
-                </button>
+              <div className="w-full h-4 rounded-full overflow-hidden bg-neutral-900 border border-neutral-800">
                 <div
-                  className="w-14 h-14 rounded-full bg-white text-slate-950 flex items-center justify-center font-black text-xl shadow"
-                  style={{ border: '5px solid #dc2626' }}
-                >
-                  {effectiveSpeedLimit}
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* Sub-cartão compacto: Próxima curva / rotunda a seguir */}
-          {nextStep && (
-            <div
-              className="mt-2.5 px-3 py-1.5 rounded-xl flex items-center justify-between gap-2"
-              style={{ background: 'rgba(9,18,29,0.65)', border: '1px solid rgba(255,255,255,0.12)' }}
-            >
-              <div className="flex items-center gap-2 min-w-0">
-                <span className="text-[11px] font-extrabold uppercase text-slate-400 shrink-0">
-                  A seguir:
-                </span>
-                <ManeuverGlyph
-                  iconKind={nextStep.iconKind}
-                  exitNumber={nextStep.exitNumber}
-                  size={22}
-                  color="#cbd5e1"
+                  className="h-full rounded-full transition-all duration-500"
+                  style={{
+                    width: `${progressPercent}%`,
+                    background: 'linear-gradient(90deg, #10b981, #38bdf8)',
+                  }}
                 />
-                <span className="text-xs font-bold text-slate-100 truncate">
-                  {nextStep.shortAction}
-                  {nextStep.roadName ? ` (${nextStep.roadName})` : ''}
-                </span>
               </div>
-              <span className="text-xs font-mono font-bold text-amber-300 shrink-0">
-                +{formatManeuverDistance(activeStep?.distance || 0)}
-              </span>
-            </div>
-          )}
-        </div>
-
-        {/* Telemetria de Próxima Paragem & Progresso (Glassmorphism HUD) */}
-        <div className="hidden landscape:flex flex-col justify-between p-3 rounded-2xl mt-2 hud-glass-panel">
-          {nextRealStop && (
-            <div
-              className="px-3 py-2 rounded-xl flex items-center justify-between gap-2 mb-2"
-              style={{ background: '#1a283a', border: '1px solid #2b3f57' }}
-            >
-              <div className="min-w-0">
-                <div className="text-[10px] font-extrabold uppercase tracking-wider text-amber-300">
-                  📍 Próxima Paragem
-                </div>
-                <div className="text-sm font-bold text-white truncate">{nextRealStop.name}</div>
-              </div>
-              <div className="text-right shrink-0">
-                <div className="text-sm font-black text-sky-300">
-                  {formatRemainingKm(distToNextStopMeters)}
-                </div>
-                <div className="text-[11px] font-semibold text-slate-400">
-                  ETA {etaNextStopStr}
-                </div>
-              </div>
-            </div>
-          )}
-
-          <div className="space-y-1">
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-extrabold text-emerald-400">
-                {progressPercent}% concluído{' '}
-                <span className="text-slate-400 font-semibold">
-                  ({formatRemainingKm(remainingTotalMeters)} restantes)
-                </span>
-              </span>
-              <span className="font-extrabold text-white">
-                🏁 Chegada {etaFinalStr}
-              </span>
-            </div>
-            <div className="w-full h-2.5 rounded-full overflow-hidden bg-slate-800 border border-slate-700">
-              <div
-                className="h-full rounded-full transition-all duration-500"
-                style={{
-                  width: `${progressPercent}%`,
-                  background: 'linear-gradient(90deg, #10b981, #5b9bd5)',
-                }}
-              />
             </div>
           </div>
-        </div>
+        ) : (
+          <>
+            {/* =====================================================================
+                AJUSTE 2: CARTÃO PRINCIPAL TURN-BY-TURN COM FLEX-1 (PREENCHE TODO O VAZIO)
+                - Em Modo Mapa Pelotão: fundo preto mate (#0b0e14) na coluna estreita (38%)
+                - Em Modo Velocímetro Normal: cresce verticalmente (flex-1) até Próxima Paragem
+               ===================================================================== */}
+            <div
+              className={`flex-1 flex flex-col justify-between min-h-0 px-4 pt-3 pb-3 ${
+                isMapSplitLandscape ? 'landscape:p-3' : 'landscape:p-4'
+              } landscape:rounded-2xl ${
+                isMapSplitLandscape ? 'border border-neutral-800' : 'hud-glass-tbt'
+              }`}
+              style={
+                isMapSplitLandscape
+                  ? { background: '#0b0e14', boxShadow: '0 10px 28px rgba(0,0,0,0.85)' }
+                  : undefined
+              }
+            >
+              {/* Barra superior (visível em Portrait; em Landscape os botões passam para a coluna direita) */}
+              <div className="flex landscape:hidden items-center justify-between gap-2 mb-2 shrink-0">
+                <span className="text-[11px] font-extrabold uppercase tracking-wider text-amber-300 truncate">
+                  {stage?.isFreeRide ? '⚡ Giro Livre' : `Dia ${stage?.day_number}`} · {stage?.title}
+                </span>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {!isNetworkOnline && (
+                    <span className="px-2 py-1 rounded-lg text-[10px] font-black bg-amber-500/25 text-amber-300 border border-amber-400/40">
+                      🚇 Túnel/Offline
+                    </span>
+                  )}
+                  {!stage?.isFreeRide && (
+                    <button
+                      type="button"
+                      disabled={rerouting}
+                      onClick={() => handleRecalculatePlannedStageDetour(true)}
+                      className="px-2.5 py-1.5 rounded-lg text-xs font-extrabold text-white border border-amber-400/40 disabled:opacity-50"
+                      style={{ background: offRouteMeters > 350 ? '#d97706' : 'rgba(255,255,255,0.1)' }}
+                      title="Recalcular desvio até ao próximo waypoint"
+                    >
+                      {rerouting ? '⏳' : '🚧 Desvio'}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setShowSosModal(true)}
+                    className="px-2.5 py-1.5 rounded-lg text-xs font-black bg-red-600 text-white shadow"
+                  >
+                    🆘 SOS
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCockpitTheme((t) => (t === 'hud' ? 'sun' : 'hud'))}
+                    className="px-2 py-1.5 rounded-lg text-xs font-bold bg-white/10 text-white border border-white/15"
+                    title="Alternar tema Cockpit Nocturno HUD / Modo Sol Forte"
+                  >
+                    {isSunMode ? '🌙' : '☀️'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onToggleVoice}
+                    className="px-2.5 py-1.5 rounded-lg text-xs font-bold bg-white/10 text-white border border-white/15"
+                  >
+                    {voiceEnabled ? '🔊' : '🔇'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setViewMode(viewMode === 'cockpit' ? 'map' : 'cockpit')}
+                    className="px-2.5 py-1.5 rounded-lg text-xs font-bold bg-white/10 text-white border border-white/15 flex items-center gap-1"
+                  >
+                    <span>{viewMode === 'cockpit' ? '🗺️ Mapa' : '🧭 Cockpit'}</span>
+                    {ridersWithDistance.length > 0 && (
+                      <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-emerald-500 text-slate-950 font-black">
+                        +{ridersWithDistance.length}
+                      </span>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+                        window.speechSynthesis.cancel();
+                      }
+                      onExitNavigation();
+                    }}
+                    className="px-2.5 py-1.5 rounded-lg text-xs font-bold bg-red-600/85 text-white"
+                  >
+                    Sair
+                  </button>
+                </div>
+              </div>
+
+              {/* Bloco Central da Manobra: ocupa todo o espaço vertical disponível (flex-1) */}
+              {activeStep ? (
+                <div className="flex-1 flex items-center gap-3.5 landscape:gap-4 min-h-0 my-auto">
+                  <div
+                    className={`${
+                      isMapSplitLandscape
+                        ? 'w-20 h-20 landscape:w-20 landscape:h-20'
+                        : 'w-20 h-20 landscape:w-28 landscape:h-28'
+                    } rounded-2xl flex items-center justify-center shrink-0`}
+                    style={{
+                      background: isMapSplitLandscape ? '#141923' : 'rgba(9,18,29,0.55)',
+                      border: '1.5px solid rgba(255,255,255,0.18)',
+                    }}
+                  >
+                    <ManeuverGlyph
+                      iconKind={activeStep.iconKind}
+                      exitNumber={activeStep.exitNumber}
+                      size={isMapSplitLandscape ? 60 : 88}
+                      color="#ffffff"
+                    />
+                  </div>
+
+                  <div className="min-w-0 flex-1 flex flex-col justify-center">
+                    <div className="flex items-center justify-between gap-2">
+                      <div
+                        className={`${
+                          isMapSplitLandscape
+                            ? 'text-3xl landscape:text-4xl'
+                            : 'text-4xl landscape:text-6xl'
+                        } font-black tracking-tight text-emerald-400 leading-none`}
+                      >
+                        {rerouting ? '🔄 A recalcular...' : formatManeuverDistance(distToManeuverMeters)}
+                      </div>
+                      <span className="hidden landscape:inline-block text-[10px] font-extrabold uppercase tracking-wider text-amber-300 truncate max-w-[110px]">
+                        {stage?.isFreeRide ? '⚡ Livre' : `Dia ${stage?.day_number}`}
+                      </span>
+                    </div>
+                    <div
+                      className={`${
+                        isMapSplitLandscape
+                          ? 'text-base landscape:text-lg'
+                          : 'text-xl landscape:text-2xl'
+                      } font-extrabold text-white leading-tight mt-1.5 line-clamp-2`}
+                    >
+                      {activeStep.shortAction}
+                    </div>
+                    {activeStep.roadName && (
+                      <div
+                        className={`${
+                          isMapSplitLandscape
+                            ? 'text-xs landscape:text-xs'
+                            : 'text-sm landscape:text-base'
+                        } font-semibold text-sky-200 truncate mt-1`}
+                      >
+                        {activeStep.roadName}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <div className="flex-1 flex items-center text-sm font-bold text-slate-300 py-4">
+                  A calcular manobras...
+                </div>
+              )}
+
+              {/* Aviso de Desvio Grave (> 350m fora da rota planeada) */}
+              {!stage?.isFreeRide &&
+                offRouteMeters > 350 &&
+                Date.now() - detourBannerDismissedAt > 30000 && (
+                  <div
+                    className="mt-2 px-3 py-2 rounded-xl flex items-center justify-between gap-2 shrink-0"
+                    style={{ background: 'rgba(180, 83, 9, 0.85)', border: '1.5px solid #fbbf24' }}
+                  >
+                    <div className="min-w-0">
+                      <div className="text-[11px] font-black uppercase text-amber-200">
+                        ⚠️ Fora da rota ({formatRemainingKm(offRouteMeters)})
+                      </div>
+                      <div className="text-[11px] text-white truncate">
+                        Via cortada ou engano? Recalcular?
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        disabled={rerouting}
+                        onClick={() => handleRecalculatePlannedStageDetour(true)}
+                        className="px-2.5 py-1.5 rounded-lg text-xs font-black bg-emerald-600 text-white shadow"
+                      >
+                        {rerouting ? '⏳...' : '🔄 Recalcular'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDetourBannerDismissedAt(Date.now())}
+                        className="px-2 py-1.5 rounded-lg text-xs font-bold bg-black/40 text-amber-100"
+                        title="Ignorar e manter rota original"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+              {/* Sub-cartão: Próxima curva / rotunda a seguir ("A seguir") */}
+              {nextStep && (
+                <div
+                  className={`mt-2 px-3 ${
+                    isMapSplitLandscape ? 'py-1.5' : 'py-2 landscape:py-2.5'
+                  } rounded-xl flex items-center justify-between gap-2 shrink-0`}
+                  style={{
+                    background: isMapSplitLandscape ? '#141923' : 'rgba(9,18,29,0.68)',
+                    border: '1px solid rgba(255,255,255,0.14)',
+                  }}
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="text-[11px] landscape:text-xs font-extrabold uppercase text-slate-400 shrink-0">
+                      A seguir:
+                    </span>
+                    <ManeuverGlyph
+                      iconKind={nextStep.iconKind}
+                      exitNumber={nextStep.exitNumber}
+                      size={isMapSplitLandscape ? 22 : 26}
+                      color="#cbd5e1"
+                    />
+                    <span className="text-xs landscape:text-sm font-bold text-slate-100 truncate">
+                      {nextStep.shortAction}
+                      {nextStep.roadName ? ` (${nextStep.roadName})` : ''}
+                    </span>
+                  </div>
+                  <span className="text-xs landscape:text-sm font-mono font-bold text-amber-300 shrink-0">
+                    +{formatManeuverDistance(activeStep?.distance || 0)}
+                  </span>
+                </div>
+              )}
+            </div>
+
+            {/* Telemetria de Próxima Paragem & Progresso */}
+            <div
+              className={`hidden landscape:flex flex-col justify-between p-3 rounded-2xl mt-2 shrink-0 ${
+                isMapSplitLandscape ? 'border border-neutral-800' : 'hud-glass-panel'
+              }`}
+              style={
+                isMapSplitLandscape
+                  ? { background: '#0b0e14', boxShadow: '0 8px 22px rgba(0,0,0,0.8)' }
+                  : undefined
+              }
+            >
+              {nextRealStop && (
+                <div
+                  className="px-3 py-2 rounded-xl flex items-center justify-between gap-2 mb-2"
+                  style={{
+                    background: isMapSplitLandscape ? '#141923' : '#1a283a',
+                    border: isMapSplitLandscape ? '1px solid #263042' : '1px solid #2b3f57',
+                  }}
+                >
+                  <div className="min-w-0">
+                    <div className="text-[10px] font-extrabold uppercase tracking-wider text-amber-300">
+                      📍 Próxima Paragem
+                    </div>
+                    <div className="text-sm font-bold text-white truncate">{nextRealStop.name}</div>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <div className="text-sm font-black text-sky-300">
+                      {formatRemainingKm(distToNextStopMeters)}
+                    </div>
+                    <div className="text-[11px] font-semibold text-slate-400">
+                      ETA {etaNextStopStr}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-extrabold text-emerald-400">
+                    {progressPercent}% concluído{' '}
+                    <span className="text-slate-400 font-semibold">
+                      ({formatRemainingKm(remainingTotalMeters)} restantes)
+                    </span>
+                  </span>
+                  <span className="font-extrabold text-white">
+                    🏁 Chegada {etaFinalStr}
+                  </span>
+                </div>
+                <div className="w-full h-2.5 rounded-full overflow-hidden bg-slate-800 border border-slate-700">
+                  <div
+                    className="h-full rounded-full transition-all duration-500"
+                    style={{
+                      width: `${progressPercent}%`,
+                      background: 'linear-gradient(90deg, #10b981, #5b9bd5)',
+                    }}
+                  />
+                </div>
+              </div>
+            </div>
+          </>
+        )}
       </div>
       )}
 
       {/* =====================================================================
-          COLUNA DIREITA (Landscape 5/12 ou Ecrã Inteiro Mapa) / CENTRO (Portrait):
-          VELOCÍMETRO + SINAL DE LIMITE + PELOTÃO + CONTROLOS (ou Mapa tipo Waze)
+          COLUNA DIREITA (62% em Mapa Pelotão | 5/12 em Velocímetro | 100% Ecrã Inteiro Mapa)
+          VELOCÍMETRO + SINAL DE LIMITE + PELOTÃO + CONTROLOS (ou Mapa Escuro tipo Waze)
          ===================================================================== */}
       {!isFullscreenTbt && (
       <div
         className={`${
-          isFullscreenMap ? 'flex-1 w-full h-full p-0' : 'flex-1 landscape:col-span-5 px-4 py-2 landscape:p-0'
+          isFullscreenMap
+            ? 'flex-1 w-full h-full p-0'
+            : isMapSplitLandscape
+            ? 'flex-1 px-4 py-2 landscape:p-0 h-full'
+            : 'flex-1 landscape:col-span-5 px-4 py-2 landscape:p-0'
         } flex flex-col justify-between min-h-0`}
       >
         {/* Barra de Controlos Superiores em Landscape */}
@@ -1389,8 +1512,8 @@ export default function CockpitNavView({
             onDoubleClick={handleToggleFullscreenMap}
             onTouchEnd={handleTouchTapMap}
             title="Duplo toque para alternar Mapa em Ecrã Inteiro"
-            className={`relative flex-1 w-full rounded-2xl overflow-hidden min-h-0 waze-map-viewport hud-horizon-glow ${
-              isSunMode ? 'border border-slate-300' : 'hud-night-tiles border border-sky-400/30'
+            className={`cockpit-touch-zone relative flex-1 w-full rounded-2xl overflow-hidden min-h-0 waze-map-viewport hud-horizon-glow ${
+              isSunMode ? 'border border-slate-300' : 'hud-night-tiles border border-sky-400/35'
             }`}
           >
             {/* Contentor do mapa com rotação dinâmica Waze Heading-Up + ligeira inclinação 2.5D */}
