@@ -334,3 +334,70 @@ html, body {
 .waze-nav-cursor {
   animation: pulseNavArrow 2.2s infinite ease-in-out;
 }
+
+/* ==========================================================================
+   MotoAtlas Road v1.7.0: Futuristic Cockpit HUD & Night/Sun Map Styling
+   ========================================================================== */
+.hud-glass-panel {
+  background: rgba(11, 20, 34, 0.78);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(56, 189, 248, 0.24);
+  box-shadow: 0 10px 30px rgba(2, 6, 23, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.hud-glass-tbt {
+  background: linear-gradient(135deg, rgba(12, 26, 46, 0.88), rgba(22, 54, 88, 0.86));
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(56, 189, 248, 0.34);
+  box-shadow: 0 12px 32px rgba(2, 6, 23, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+/* Night-mode dark map tile filter (CarPlay / Waze Night look using standard OSM tiles) */
+.hud-night-tiles .leaflet-tile-pane {
+  filter: invert(100%) hue-rotate(180deg) brightness(92%) contrast(94%) saturate(125%);
+}
+
+/* Subtle atmospheric horizon vignette on the 2.5D map viewport */
+.hud-horizon-glow::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 380;
+  background: linear-gradient(
+    180deg,
+    rgba(6, 13, 24, 0.78) 0%,
+    rgba(6, 13, 24, 0.18) 22%,
+    rgba(6, 13, 24, 0) 48%,
+    rgba(6, 13, 24, 0.32) 100%
+  );
+}
+
+/* Sun / High-Contrast Daylight Theme overrides when cockpitTheme === 'sun' */
+.cockpit-sun-mode {
+  background: #e2e8f0 !important;
+  color: #0f172a !important;
+}
+
+.cockpit-sun-mode .hud-glass-panel {
+  background: rgba(255, 255, 255, 0.92) !important;
+  border: 1.5px solid #cbd5e1 !important;
+  color: #0f172a !important;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.14) !important;
+}
+
+.cockpit-sun-mode .hud-glass-tbt {
+  background: linear-gradient(135deg, #0f2942, #1e4976) !important;
+  border: 1.5px solid #38bdf8 !important;
+}
+
+.cockpit-sun-mode .hud-horizon-glow::after {
+  background: linear-gradient(
+    180deg,
+    rgba(226, 232, 240, 0.65) 0%,
+    rgba(226, 232, 240, 0) 24%,
+    rgba(226, 232, 240, 0) 100%
+  );
+}

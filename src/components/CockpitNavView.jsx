@@ -48,6 +48,78 @@ function computeBearingDegrees(lat1, lon1, lat2, lon2) {
   return (toDeg(Math.atan2(y, x)) + 360) % 360;
 }
 
+function RadialSpeedArc({ speedKmh = 0, limitKmh = 50, isOver = false, isSunMode = false }) {
+  const maxGauge = Math.max(140, limitKmh + 40);
+  const ratio = Math.min(1, Math.max(0, speedKmh / maxGauge));
+  const nearLimit = !isOver && speedKmh >= limitKmh - 5;
+  const strokeColor = isOver ? '#ef4444' : nearLimit ? '#f59e0b' : '#10b981';
+  const trackColor = isSunMode ? 'rgba(15, 23, 42, 0.14)' : 'rgba(148, 163, 184, 0.22)';
+
+  // 240-degree arc SVG
+  const radius = 44;
+  const circumference = 2 * Math.PI * radius;
+  const arcFraction = 240 / 360;
+  const totalArcLen = circumference * arcFraction;
+  const activeArcLen = totalArcLen * ratio;
+
+  return (
+    <div className="relative w-28 h-24 landscape:w-24 landscape:h-20 flex items-center justify-center">
+      <svg viewBox="0 0 110 100" className="w-full h-full overflow-visible">
+        <defs>
+          <filter id="hudSpeedGlow" x="-30%" y="-30%" width="160%" height="160%">
+            <feGaussianBlur stdDeviation="3" result="blur" />
+            <feMerge>
+              <feMergeNode in="blur" />
+              <feMergeNode in="SourceGraphic" />
+            </feMerge>
+          </filter>
+        </defs>
+        <g transform="translate(55, 54) rotate(150)">
+          <circle
+            r={radius}
+            cx="0"
+            cy="0"
+            fill="none"
+            stroke={trackColor}
+            strokeWidth="8"
+            strokeDasharray={`${totalArcLen} ${circumference}`}
+            strokeLinecap="round"
+          />
+          <circle
+            r={radius}
+            cx="0"
+            cy="0"
+            fill="none"
+            stroke={strokeColor}
+            strokeWidth="8"
+            strokeDasharray={`${activeArcLen} ${circumference}`}
+            strokeLinecap="round"
+            filter="url(#hudSpeedGlow)"
+            style={{ transition: 'stroke-dasharray 0.35s ease, stroke 0.3s ease' }}
+          />
+        </g>
+      </svg>
+      <div className="absolute inset-0 flex flex-col items-center justify-center pt-1">
+        <div
+          className="text-4xl landscape:text-3xl font-black tracking-tight leading-none"
+          style={{
+            color: isOver ? '#ef4444' : isSunMode ? '#0f172a' : '#ffffff',
+            textShadow: isSunMode ? 'none' : `0 0 18px ${strokeColor}55`,
+          }}
+        >
+          {speedKmh}
+        </div>
+        <div
+          className="text-[10px] font-extrabold uppercase tracking-wider mt-0.5"
+          style={{ color: isSunMode ? '#475569' : '#94a3b8' }}
+        >
+          km/h
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function CockpitNavView({
   tripId,
   currentUserProfile,
@@ -64,6 +136,7 @@ export default function CockpitNavView({
   const [viewMode, setViewMode] = useState('cockpit'); // 'cockpit' | 'map'
   const [fullscreenZone, setFullscreenZone] = useState('none'); // 'none' | 'tbt' | 'map'
   const [wazeFollowMode, setWazeFollowMode] = useState(true); // true = Waze Heading-Up 2.5D + look-ahead; false = North-Up 2D overview
+  const [cockpitTheme, setCockpitTheme] = useState(() => localStorage.getItem('ma_road_cockpit_theme') || 'hud'); // 'hud' | 'sun'
   const [mapHeadingDeg, setMapHeadingDeg] = useState(0);
   const lastTapTbtRef = useRef(0);
   const lastTapMapRef = useRef(0);
@@ -681,9 +754,10 @@ export default function CockpitNavView({
     }).addTo(map);
 
     if (poly.length >= 2) {
-      // Halo exterior escuro + linha azul viva estilo Waze
-      L.polyline(poly, { color: '#0f172a', weight: 9, opacity: 0.7 }).addTo(map);
-      L.polyline(poly, { color: '#38bdf8', weight: 5.5, opacity: 0.95 }).addTo(map);
+      // Halo néon ciano/esmeralda estilo cockpit futurista
+      L.polyline(poly, { color: '#0284c7', weight: 14, opacity: 0.28 }).addTo(map);
+      L.polyline(poly, { color: '#0ea5e9', weight: 8, opacity: 0.75 }).addTo(map);
+      L.polyline(poly, { color: '#67e8f9', weight: 3.5, opacity: 0.98 }).addTo(map);
     }
 
     stopsProgress.forEach((st, idx) => {
@@ -908,17 +982,29 @@ export default function CockpitNavView({
     }
   }
 
+  useEffect(() => {
+    localStorage.setItem('ma_road_cockpit_theme', cockpitTheme);
+  }, [cockpitTheme]);
+
+  const isSunMode = cockpitTheme === 'sun';
   const isFullscreenTbt = fullscreenZone === 'tbt';
   const isFullscreenMap = fullscreenZone === 'map' && viewMode === 'map';
 
   return (
     <div
       className={`fixed inset-0 z-50 flex flex-col ${
+        isSunMode ? 'cockpit-sun-mode' : ''
+      } ${
         fullscreenZone === 'none'
           ? 'landscape:grid landscape:grid-cols-12 landscape:gap-2.5 landscape:p-2.5'
           : 'p-2'
       } safe-x select-none overflow-hidden`}
-      style={{ background: '#09121d', color: '#f8fafc' }}
+      style={{
+        background: isSunMode
+          ? '#e2e8f0'
+          : 'radial-gradient(circle at 20% 10%, #10243e 0%, #070e18 65%, #040810 100%)',
+        color: isSunMode ? '#0f172a' : '#f8fafc',
+      }}
     >
       {/* =====================================================================
           COLUNA ESQUERDA (Landscape 7/12 ou Ecrã Inteiro TBT) / TOPO (Portrait):
@@ -933,14 +1019,8 @@ export default function CockpitNavView({
           isFullscreenTbt ? 'flex-1 w-full h-full' : 'landscape:col-span-7 shrink-0 landscape:shrink'
         } flex flex-col justify-between min-h-0 cursor-pointer`}
       >
-        {/* Cartão Principal Turn-by-Turn */}
-        <div
-          className="px-4 pt-3 pb-3 landscape:p-3.5 landscape:rounded-2xl shadow-lg"
-          style={{
-            background: 'linear-gradient(135deg, #11253c, #1e4466)',
-            borderBottom: '1px solid rgba(255,255,255,0.14)',
-          }}
-        >
+        {/* Cartão Principal Turn-by-Turn (Glassmorphism HUD) */}
+        <div className="px-4 pt-3 pb-3 landscape:p-3.5 landscape:rounded-2xl hud-glass-tbt">
           {/* Barra superior (visível em Portrait; em Landscape os botões passam para a coluna direita) */}
           <div className="flex landscape:hidden items-center justify-between gap-2 mb-2">
             <span className="text-[11px] font-extrabold uppercase tracking-wider text-amber-300 truncate">
@@ -970,6 +1050,14 @@ export default function CockpitNavView({
                 className="px-2.5 py-1.5 rounded-lg text-xs font-black bg-red-600 text-white shadow"
               >
                 🆘 SOS
+              </button>
+              <button
+                type="button"
+                onClick={() => setCockpitTheme((t) => (t === 'hud' ? 'sun' : 'hud'))}
+                className="px-2 py-1.5 rounded-lg text-xs font-bold bg-white/10 text-white border border-white/15"
+                title="Alternar tema Cockpit Nocturno HUD / Modo Sol Forte"
+              >
+                {isSunMode ? '🌙' : '☀️'}
               </button>
               <button
                 type="button"
@@ -1157,11 +1245,8 @@ export default function CockpitNavView({
           )}
         </div>
 
-        {/* Telemetria de Próxima Paragem & Progresso (apenas na Coluna Esquerda em Landscape) */}
-        <div
-          className="hidden landscape:flex flex-col justify-between p-3 rounded-2xl mt-2"
-          style={{ background: '#131e2c', border: '1px solid #223244' }}
-        >
+        {/* Telemetria de Próxima Paragem & Progresso (Glassmorphism HUD) */}
+        <div className="hidden landscape:flex flex-col justify-between p-3 rounded-2xl mt-2 hud-glass-panel">
           {nextRealStop && (
             <div
               className="px-3 py-2 rounded-xl flex items-center justify-between gap-2 mb-2"
@@ -1207,8 +1292,6 @@ export default function CockpitNavView({
             </div>
           </div>
         </div>
-      </div>
-
       </div>
       )}
 
@@ -1257,11 +1340,20 @@ export default function CockpitNavView({
 
           <button
             type="button"
+            onClick={() => setCockpitTheme((t) => (t === 'hud' ? 'sun' : 'hud'))}
+            className="px-2.5 py-2 rounded-xl text-xs font-extrabold hud-glass-panel"
+            title="Alternar entre Cockpit Nocturno HUD e Modo Sol Forte"
+          >
+            {isSunMode ? '🌙 HUD' : '☀️ Sol'}
+          </button>
+
+          <button
+            type="button"
             onClick={onToggleVoice}
             className="px-2.5 py-2 rounded-xl text-xs font-bold bg-slate-800 text-white border border-slate-700"
             title="Voz Turn-by-Turn"
           >
-            {voiceEnabled ? '🔊 Voz' : '🔇 Mudo'}
+            {voiceEnabled ? '🔊' : '🔇'}
           </button>
 
           <button
@@ -1297,7 +1389,9 @@ export default function CockpitNavView({
             onDoubleClick={handleToggleFullscreenMap}
             onTouchEnd={handleTouchTapMap}
             title="Duplo toque para alternar Mapa em Ecrã Inteiro"
-            className="relative flex-1 w-full rounded-2xl overflow-hidden border border-slate-700 min-h-0 waze-map-viewport"
+            className={`relative flex-1 w-full rounded-2xl overflow-hidden min-h-0 waze-map-viewport hud-horizon-glow ${
+              isSunMode ? 'border border-slate-300' : 'hud-night-tiles border border-sky-400/30'
+            }`}
           >
             {/* Contentor do mapa com rotação dinâmica Waze Heading-Up + ligeira inclinação 2.5D */}
             <div
@@ -1449,33 +1543,28 @@ export default function CockpitNavView({
               </div>
             )}
 
-            {/* Bloco Velocidade Atual vs. Sinal de Limite */}
+            {/* Bloco Velocímetro Radial HUD vs. Sinal de Limite */}
             <div
-              className={`flex-1 w-full rounded-3xl landscape:rounded-2xl p-4 landscape:p-3 flex items-center justify-around gap-2 transition ${
+              className={`flex-1 w-full rounded-3xl landscape:rounded-2xl p-3 landscape:p-2.5 flex items-center justify-around gap-2 transition hud-glass-panel ${
                 isOverSpeedLimit ? 'speed-limit-exceeded' : ''
               }`}
-              style={{
-                background: '#131e2c',
-                border: '1.5px solid #223244',
-              }}
             >
-              <div className="text-center">
-                <div className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">
-                  Velocidade
-                </div>
-                <div
-                  className="text-6xl landscape:text-5xl font-black tracking-tight leading-none mt-1"
-                  style={{ color: isOverSpeedLimit ? '#f87171' : '#ffffff' }}
-                >
-                  {currentSpeedKmh}
-                </div>
-                <div className="text-xs font-bold text-slate-400 mt-1">km/h</div>
-              </div>
+              <RadialSpeedArc
+                speedKmh={currentSpeedKmh}
+                limitKmh={effectiveSpeedLimit}
+                isOver={isOverSpeedLimit}
+                isSunMode={isSunMode}
+              />
 
               <div className="flex flex-col items-center">
                 <div
-                  className="w-24 h-24 landscape:w-20 landscape:h-20 rounded-full bg-white text-slate-950 flex items-center justify-center shadow-lg"
-                  style={{ border: '7px solid #dc2626' }}
+                  className="w-22 h-22 landscape:w-20 landscape:h-20 rounded-full bg-white text-slate-950 flex items-center justify-center"
+                  style={{
+                    border: '6.5px solid #dc2626',
+                    boxShadow: isOverSpeedLimit
+                      ? '0 0 22px rgba(239, 68, 68, 0.75)'
+                      : '0 6px 16px rgba(0, 0, 0, 0.45)',
+                  }}
                 >
                   <span className="text-3xl landscape:text-2xl font-black tracking-tighter">
                     {effectiveSpeedLimit}
@@ -1483,9 +1572,11 @@ export default function CockpitNavView({
                 </div>
                 <span
                   className="text-[10px] font-extrabold uppercase mt-1.5 text-center"
-                  style={{ color: isOverSpeedLimit ? '#fca5a5' : '#94a3b8' }}
+                  style={{
+                    color: isOverSpeedLimit ? '#ef4444' : isSunMode ? '#475569' : '#94a3b8',
+                  }}
                 >
-                  {isOverSpeedLimit ? '⚠️ ACIMA LIMITE' : 'Limite Local'}
+                  {isOverSpeedLimit ? '⚠️ ACIMA LIMITE' : 'Limite Via'}
                 </span>
               </div>
             </div>
@@ -1622,13 +1713,7 @@ export default function CockpitNavView({
       {/* =====================================================================
           RODAPÉ DE TELEMETRIA (Apenas em Portrait — em Landscape já está à esquerda)
          ===================================================================== */}
-      <div
-        className="landscape:hidden px-4 pt-3 pb-3.5 shrink-0"
-        style={{
-          background: '#131e2c',
-          borderTop: '1px solid #223244',
-        }}
-      >
+      <div className="landscape:hidden px-4 pt-3 pb-3.5 shrink-0 hud-glass-panel rounded-t-3xl">
         <div className="max-w-lg mx-auto space-y-2.5">
           {nextRealStop && (
             <div
