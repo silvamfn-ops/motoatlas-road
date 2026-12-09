@@ -327,3 +327,102 @@ export function minDistanceToPolylineMeters(lat, lon, polyline = []) {
   }
   return minD;
 }
+
+
+// Cache em memória de radares fixos encontrados ao longo de rotas
+const speedCamerasRouteCache = new Map();
+
+/**
+ * Consulta radares fixos mapeados no OpenStreetMap ao longo de uma polyline de rota.
+ * Falha de forma silenciosa se não houver rede ou se Overpass não responder.
+ */
+export async function fetchSpeedCamerasAlongRoute(polyline = []) {
+  if (!Array.isArray(polyline) || polyline.length < 2) return [];
+
+  // Amostra até ~25 pontos ao longo da rota para montar uma bounding box limpa
+  const sampleCount = Math.min(25, polyline.length);
+  const step = Math.max(1, Math.floor(polyline.length / sampleCount));
+  const sampled = [];
+  for (let i = 0; i < polyline.length; i += step) {
+    sampled.push(polyline[i]);
+  }
+  const lastPt = polyline[polyline.length - 1];
+  if (sampled[sampled.length - 1] !== lastPt) sampled.push(lastPt);
+
+  let minLat = Infinity, maxLat = -Infinity, minLon = Infinity, maxLon = -Infinity;
+  for (const [lat, lon] of sampled) {
+    if (typeof lat !== 'number' || typeof lon !== 'number' || isNaN(lat) || isNaN(lon)) continue;
+    if (lat < minLat) minLat = lat;
+    if (lat > maxLat) maxLat = lat;
+    if (lon < minLon) minLon = lon;
+    if (lon > maxLon) maxLon = lon;
+  }
+
+  if (!isFinite(minLat) || !isFinite(minLon)) return [];
+
+  // Margem de ~1.5 km em redor do traçado
+  const padLat = 0.014;
+  const padLon = 0.018;
+  const s = (minLat - padLat).toFixed(4);
+  const n = (maxLat + padLat).toFixed(4);
+  const w = (minLon - padLon).toFixed(4);
+  const e = (maxLon + padLon).toFixed(4);
+
+  const cacheKey = `${s}_${w}_${n}_${e}`;
+  if (speedCamerasRouteCache.has(cacheKey)) {
+    return speedCamerasRouteCache.get(cacheKey);
+  }
+
+  try {
+    const bbox = `${s},${w},${n},${e}`;
+    const query = `[out:json][timeout:6];(node["highway"="speed_camera"](${bbox});node["enforcement"="maxspeed"](${bbox}););out body 120;`;
+    const res = await fetch('https://overpass-api.de/api/interpreter', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: `data=${encodeURIComponent(query)}`,
+    });
+    if (!res.ok) {
+      speedCamerasRouteCache.set(cacheKey, []);
+      return [];
+    }
+    const json = await res.json();
+    const elements = json?.elements || [];
+
+    const candidates = [];
+    for (const el of elements) {
+      const lat = typeof el.lat === 'number' ? el.lat : el.center?.lat;
+      const lon = typeof el.lon === 'number' ? el.lon : el.center?.lon;
+      if (typeof lat !== 'number' || typeof lon !== 'number' || isNaN(lat) || isNaN(lon)) continue;
+
+      // Filtra apenas pontos próximos da rota (até 120m)
+      const distToRoute = minDistanceToPolylineMeters(lat, lon, polyline);
+      if (distToRoute > 120) continue;
+
+      const rawMax = el.tags?.maxspeed;
+      const parsedMax = rawMax ? parseInt(String(rawMax).replace(/[^\d]/g, ''), 10) : null;
+      const limitKmh = parsedMax && !isNaN(parsedMax) && parsedMax >= 10 && parsedMax <= 150 ? parsedMax : null;
+
+      candidates.push({
+        id: String(el.id || `${lat.toFixed(5)}_${lon.toFixed(5)}`),
+        lat,
+        lon,
+        limitKmh,
+      });
+    }
+
+    // Deduplica radares muito próximos (< 80m)
+    const uniqueCams = [];
+    for (const cam of candidates) {
+      const duplicate = uniqueCams.some(
+        (u) => haversineMeters(u.lat, u.lon, cam.lat, cam.lon) < 80
+      );
+      if (!duplicate) uniqueCams.push(cam);
+    }
+
+    speedCamerasRouteCache.set(cacheKey, uniqueCams);
+    return uniqueCams;
+  } catch {
+    speedCamerasRouteCache.set(cacheKey, []);
+    return [];
+  }
+}

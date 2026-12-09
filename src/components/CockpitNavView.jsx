@@ -17,6 +17,7 @@ import {
   fetchLocalRoadSpeedLimit,
   minDistanceToPolylineMeters,
   buildTurnByTurnRouteFromWaypoints,
+  fetchSpeedCamerasAlongRoute,
 } from '../utils/turnByTurnEngine';
 
 const RIDER_COLORS = [
@@ -166,6 +167,10 @@ export default function CockpitNavView({
   const [parkedConfirmToast, setParkedConfirmToast] = useState('');
 
   const lastSpokenStepIdRef = useRef('');
+  const announcedCameraIdsRef = useRef(new Set());
+  const [routeCameras, setRouteCameras] = useState(() =>
+    Array.isArray(routeData?.speedCameras) ? routeData.speedCameras : []
+  );
   const wakeLockRef = useRef(null);
   const mapElRef = useRef(null);
   const mapInstRef = useRef(null);
@@ -618,8 +623,58 @@ export default function CockpitNavView({
     liveOrRouteSpeedMs > 0 ? Math.round(distToNextStopMeters / liveOrRouteSpeedMs) : 0;
   const etaNextStopStr = formatEtaTime(secsToNextStop);
 
+
+  useEffect(() => {
+    if (Array.isArray(routeData?.speedCameras) && routeData.speedCameras.length > 0) {
+      setRouteCameras(routeData.speedCameras);
+      return;
+    }
+    const poly = routeData?.polyline || [];
+    if (!isNetworkOnline || poly.length < 2) return;
+    let cancelled = false;
+    fetchSpeedCamerasAlongRoute(poly)
+      .then((cams) => {
+        if (!cancelled && Array.isArray(cams)) {
+          setRouteCameras(cams);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [routeData, isNetworkOnline]);
+
   const effectiveSpeedLimit = roadSpeedLimit || activeStep?.fallbackSpeedLimit || 50;
   const isOverSpeedLimit = currentSpeedKmh > effectiveSpeedLimit + speedMarginKmh;
+
+  const nearbyRadar = (() => {
+    if (!gpsPos || typeof gpsPos.lat !== 'number' || !Array.isArray(routeCameras) || routeCameras.length === 0) {
+      return null;
+    }
+    let closest = null;
+    for (const cam of routeCameras) {
+      const d = Math.round(haversineMeters(gpsPos.lat, gpsPos.lon, cam.lat, cam.lon));
+      if (d <= 550 && (!closest || d < closest.distanceMeters)) {
+        closest = { ...cam, distanceMeters: d };
+      }
+    }
+    return closest;
+  })();
+
+  useEffect(() => {
+    if (!nearbyRadar || !voiceEnabled) return;
+    if (announcedCameraIdsRef.current.has(nearbyRadar.id)) return;
+    announcedCameraIdsRef.current.add(nearbyRadar.id);
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      const distText = formatManeuverDistance(nearbyRadar.distanceMeters);
+      const limitText = nearbyRadar.limitKmh ? `, limite ${nearbyRadar.limitKmh}` : '';
+      const utter = new SpeechSynthesisUtterance(`Radar à frente a ${distText}${limitText}.`);
+      utter.lang = 'pt-PT';
+      utter.rate = 1.02;
+      window.speechSynthesis.speak(utter);
+    }
+  }, [nearbyRadar?.id, nearbyRadar?.distanceMeters, nearbyRadar?.limitKmh, voiceEnabled]);
+
 
   const ridersWithDistance = groupRiders
     .map((r, idx) => {
@@ -1701,6 +1756,20 @@ export default function CockpitNavView({
                 >
                   {isOverSpeedLimit ? '⚠️ ACIMA LIMITE' : 'Limite Via'}
                 </span>
+                {nearbyRadar && (
+                  <div
+                    className="radar-proximity-blink mt-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wide flex items-center gap-1"
+                    style={{
+                      background: 'rgba(245, 158, 11, 0.22)',
+                      color: '#fbbf24',
+                      border: '1.5px solid #f59e0b',
+                    }}
+                  >
+                    <span>📡 Radar</span>
+                    <span>{formatManeuverDistance(nearbyRadar.distanceMeters)}</span>
+                    {nearbyRadar.limitKmh ? <span>· {nearbyRadar.limitKmh}</span> : null}
+                  </div>
+                )}
               </div>
             </div>
 

@@ -14,7 +14,7 @@ import {
   saveStageNavRoute,
   loadStageNavRoute,
 } from './utils/offlineStore';
-import { buildTurnByTurnRouteFromWaypoints } from './utils/turnByTurnEngine';
+import { buildTurnByTurnRouteFromWaypoints, fetchSpeedCamerasAlongRoute } from './utils/turnByTurnEngine';
 import CockpitNavView from './components/CockpitNavView';
 import FreeRideModal from './components/FreeRideModal';
 import { getSavedGeminiKey, saveGeminiKey, clearGeminiKey } from './utils/aiRoadCopilot';
@@ -231,7 +231,9 @@ export default function App() {
     setPrefetchProgress((prev) => ({ ...prev, [stage.id]: 5 }));
     try {
       const routeObj = await buildTurnByTurnRouteFromWaypoints(wps, stage);
-      saveStageNavRoute(stage.id, routeObj);
+      const speedCameras = await fetchSpeedCamerasAlongRoute(routeObj.polyline || []);
+      const enrichedRouteObj = { ...routeObj, speedCameras };
+      saveStageNavRoute(stage.id, enrichedRouteObj);
       setPrefetchProgress((prev) => ({ ...prev, [stage.id]: 20 }));
 
       await prefetchCorridorTiles(routeObj.polyline || [], (pct) => {
@@ -264,6 +266,8 @@ export default function App() {
       let routeObj = null;
       if (isOnline) {
         routeObj = await buildTurnByTurnRouteFromWaypoints(wps, stage);
+        const speedCameras = await fetchSpeedCamerasAlongRoute(routeObj.polyline || []);
+        routeObj = { ...routeObj, speedCameras };
         saveStageNavRoute(stage.id, routeObj);
         prefetchCorridorTiles(routeObj.polyline || []).catch(() => {});
       } else {
