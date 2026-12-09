@@ -368,11 +368,40 @@ html, body {
   -webkit-touch-callout: none;
 }
 
+/* MotoAtlas Road — Compatibilidade multi-dispositivo (iPhone 7 Plus, ecrãs modernos, notch/Dynamic Island, Android & tablets) */
+.app-dvh-screen {
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+
+.cockpit-dvh-overlay {
+  height: 100vh;
+  height: 100dvh;
+  padding-top: env(safe-area-inset-top);
+  padding-bottom: env(safe-area-inset-bottom);
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
+}
+
 /* Grelha assimétrica 38% / 62% em landscape quando o Modo Mapa Pelotão está ativo */
-@media (orientation: landscape) {
+@media (orientation: landscape) and (min-width: 560px) {
   .landscape-map-split-grid {
     display: grid !important;
-    grid-template-columns: 38% minmax(0, 1fr) !important;
+    grid-template-columns: minmax(240px, 38%) minmax(0, 1fr) !important;
+  }
+}
+
+/* Ecrãs landscape muito curtos (ex.: telemóveis modernos com aspecto 20:9 / 21:9 em horizontal) */
+@media (orientation: landscape) and (max-height: 460px) {
+  .cockpit-dvh-overlay {
+    overflow-y: auto;
+  }
+}
+
+/* Ecrãs muito estreitos (<= 360px) */
+@media (max-width: 360px) {
+  .df2-header {
+    border-radius: 0 0 16px 16px;
   }
 }
 

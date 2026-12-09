@@ -993,7 +993,7 @@ export default function CockpitNavView({
 
   return (
     <div
-      className={`fixed inset-0 z-50 flex flex-col ${
+      className={`fixed inset-0 z-50 cockpit-dvh-overlay flex flex-col ${
         isSunMode && !isFullscreenTbt ? 'cockpit-sun-mode' : ''
       } ${
         fullscreenZone === 'none'
@@ -1001,7 +1001,7 @@ export default function CockpitNavView({
             ? 'landscape-map-split-grid landscape:gap-2.5 landscape:p-2.5'
             : 'landscape:grid landscape:grid-cols-12 landscape:gap-2.5 landscape:p-2.5'
           : 'p-2'
-      } safe-x select-none overflow-hidden`}
+      } select-none overflow-hidden`}
       style={{
         background: isFullscreenTbt
           ? '#000000'
@@ -1046,7 +1046,7 @@ export default function CockpitNavView({
               {activeStep ? (
                 <>
                   <div
-                    className="w-32 h-32 sm:w-44 sm:h-44 rounded-3xl flex items-center justify-center shrink-0"
+                    className="w-24 h-24 xs:w-28 xs:h-28 sm:w-44 sm:h-44 rounded-3xl flex items-center justify-center shrink-0"
                     style={{ background: '#090d14', border: '2px solid #1e293b' }}
                   >
                     <ManeuverGlyph
@@ -1058,10 +1058,10 @@ export default function CockpitNavView({
                   </div>
 
                   <div className="min-w-0 flex-1 flex flex-col justify-center">
-                    <div className="text-6xl sm:text-8xl font-black tracking-tight text-emerald-400 leading-none">
+                    <div className="text-4xl xs:text-6xl sm:text-8xl font-black tracking-tight text-emerald-400 leading-none">
                       {rerouting ? '🔄 ...' : formatManeuverDistance(distToManeuverMeters)}
                     </div>
-                    <div className="text-3xl sm:text-5xl font-black text-white leading-tight mt-2 line-clamp-2">
+                    <div className="text-xl xs:text-3xl sm:text-5xl font-black text-white leading-tight mt-2 line-clamp-2">
                       {activeStep.shortAction}
                     </div>
                     {activeStep.roadName && (
@@ -1144,7 +1144,7 @@ export default function CockpitNavView({
               }
             >
               {/* Barra superior (visível em Portrait; em Landscape os botões passam para a coluna direita) */}
-              <div className="flex landscape:hidden items-center justify-between gap-2 mb-2 shrink-0">
+              <div className="flex landscape:hidden flex-wrap items-center justify-between gap-1.5 mb-2 shrink-0">
                 <span className="text-[11px] font-extrabold uppercase tracking-wider text-amber-300 truncate">
                   {stage?.isFreeRide ? '⚡ Giro Livre' : `Dia ${stage?.day_number}`} · {stage?.title}
                 </span>
@@ -1429,7 +1429,7 @@ export default function CockpitNavView({
         } flex flex-col justify-between min-h-0`}
       >
         {/* Barra de Controlos Superiores em Landscape */}
-        <div className="hidden landscape:flex items-center justify-between gap-1.5 mb-2 shrink-0">
+        <div className="hidden landscape:flex flex-wrap items-center justify-between gap-1.5 mb-2 shrink-0">
           <button
             type="button"
             onClick={() => setShowSosModal(true)}

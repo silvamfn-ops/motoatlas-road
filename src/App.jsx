@@ -346,7 +346,7 @@ export default function App() {
 
   if (!config.url || !config.key) {
     return (
-      <div className="min-h-screen flex items-center justify-center p-5">
+      <div className="app-dvh-screen flex items-center justify-center p-4 sm:p-5 safe-x safe-y">
         <form onSubmit={handleSaveConfigSubmit} className="df-card p-6 w-full max-w-md space-y-4">
           <div className="flex items-center gap-3">
             <MotoAtlasRoadLogo size={42} />
@@ -385,7 +385,7 @@ export default function App() {
 
   if (authLoading) {
     return (
-      <div className="min-h-screen flex items-center justify-center text-sm font-semibold">
+      <div className="app-dvh-screen flex items-center justify-center p-4 text-sm font-semibold">
         ⏳ A iniciar MotoAtlas Road...
       </div>
     );
@@ -393,7 +393,7 @@ export default function App() {
 
   if (!session) {
     return (
-      <div className="min-h-screen flex items-center justify-center p-5">
+      <div className="app-dvh-screen flex items-center justify-center p-4 sm:p-5 safe-x safe-y">
         <form onSubmit={handleLogin} className="df-card p-6 w-full max-w-md space-y-4">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-3">
@@ -484,9 +484,9 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen flex flex-col pb-8">
+    <div className="app-dvh-screen flex flex-col pb-8 safe-bottom">
       <header className="df2-header px-4 py-3.5 sticky top-0 z-30">
-        <div className="max-w-lg landscape:max-w-4xl mx-auto space-y-2.5 safe-x">
+        <div className="max-w-lg sm:max-w-xl landscape:max-w-5xl mx-auto space-y-2.5 safe-x">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2.5">
               <div className="df2-brandmark">
@@ -549,7 +549,7 @@ export default function App() {
         </div>
       </header>
 
-      <main className="flex-1 px-4 pt-4 max-w-lg landscape:max-w-4xl mx-auto w-full space-y-3.5 safe-x">
+      <main className="flex-1 px-4 pt-4 max-w-lg sm:max-w-xl landscape:max-w-5xl mx-auto w-full space-y-3.5 safe-x">
         <button
           type="button"
           onClick={() => setShowFreeRideModal(true)}
@@ -659,7 +659,7 @@ export default function App() {
             </p>
           </div>
         ) : (
-          <div className="grid grid-cols-1 landscape:grid-cols-2 gap-3.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
           {stages.map((st) => {
             const wps = waypointsByStage[st.id] || [];
             const realStopsCount = wps.filter((w) => !w.is_via_point).length;
