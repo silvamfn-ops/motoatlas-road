@@ -85,3 +85,28 @@ export function saveFreeRideRecent(item) {
     console.warn('Erro ao guardar destino recente:', e);
   }
 }
+
+const PARKED_MOTO_PREFIX = 'ma_tour_parked_moto_v1_';
+
+export function saveSharedParkedMotoPin(tripId, pinObj) {
+  if (!tripId) return;
+  try {
+    if (!pinObj) {
+      localStorage.removeItem(`${PARKED_MOTO_PREFIX}${tripId}`);
+    } else {
+      localStorage.setItem(`${PARKED_MOTO_PREFIX}${tripId}`, JSON.stringify(pinObj));
+    }
+  } catch (e) {
+    console.warn('Erro ao guardar pino da mota estacionada:', e);
+  }
+}
+
+export function loadSharedParkedMotoPin(tripId) {
+  if (!tripId) return null;
+  try {
+    const raw = localStorage.getItem(`${PARKED_MOTO_PREFIX}${tripId}`);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}

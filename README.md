@@ -38,3 +38,19 @@ Copiloto minimalista **Turn-by-Turn** desenhado para montagem no guiador (otimiz
 
 - Monitorização automática na posição GPS atual via **Open-Meteo** (temperatura, precipitação, vento e rajadas) e **OpenStreetMap Overpass** (obras na via e pisos irregulares como gravilha, terra batida ou calçada).
 - Síntese de avisos curtos para o intercomunicador do capacete (`SpeechSynthesis` PT-PT), com suporte opcional para chave **Google Gemini (`gemini-2.5-flash`)** e perguntas rápidas durante a viagem.
+
+## Novidades da v1.6.0
+
+- **Selo de Frescura GPS por Mota (`há Xs`):** Cada participante no mapa e na barra do pelotão mostra há quantos segundos foi recebido o último sinal GPS; se passar de 60 segundos sem rede (ex.: túnel ou serra), o marcador fica acinzentado com aro tracejado para evitar decisões baseadas em posições antigas.
+- **Cache Preventiva de Mapa Offline (`📥 Mapa Offline`):** Permite pré-descarregar antes de arrancar tanto as instruções curva-a-curva como os blocos de mapa (`tile.openstreetmap.org`) ao longo de todo o corredor da etapa, com indicador **`🚇 Túnel/Offline`** quando a rede cai.
+- **Botão `🆘 SOS` com Ergonomia para Luvas:** Envia alerta visual e sonoro imediato a todo o pelotão (*Combustível*, *Furo / Avaria*, *Paragem / Reagrupar* ou *Emergência*), permitindo aos colegas iniciar navegação direta até à mota parada com um toque.
+- **Partilha do Estacionamento (`🅿️ Estacionar`):** Grava as coordenadas exatas onde paraste as motas e partilha automaticamente com o **MotoAtlas Tour** de toda a comitiva.
+
+## Novidades da v1.6.0
+
+- **Recálculo Inteligente de Desvio em Etapas Planeadas (`🚧 Desvio`):** Protege o traçado desenhado no **MotoAtlas Studio** contra pequenos desvios ou flutuações GPS; apenas em caso de engano grave (`> 350 m` fora da rota) ou toque manual em **`🚧 Desvio`** (ex.: estrada cortada/obras), recalcula o trajeto desde o GPS atual até ao **próximo waypoint/paragem**, preservando intacto o restante roteiro da etapa.
+
+## Novidades da v1.6.0
+
+- **Duplo Toque para Ecrã Inteiro (Mapa ou Turn-by-Turn):** Faz duplo toque (ou duplo clique) sobre o cartão **Turn-by-Turn** ou sobre o **Mapa** para o expandir a 100% do ecrã com ergonomia para luvas; volta a fazer duplo toque para regressar à vista dividida.
+- **Comportamento Visual de Mapa estilo Waze (`🧭 3D`):** Em movimento, o mapa orienta-se automaticamente no sentido da marcha (*Heading-Up*) com ligeira perspetiva 2.5D, posiciona a mota no terço inferior para antecipar a estrada à frente (*look-ahead*), ajusta o zoom consoante a velocidade e mantém os nomes do pelotão e números das paragens direitos.

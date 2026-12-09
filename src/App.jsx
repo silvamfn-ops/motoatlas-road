@@ -18,8 +18,9 @@ import { buildTurnByTurnRouteFromWaypoints } from './utils/turnByTurnEngine';
 import CockpitNavView from './components/CockpitNavView';
 import FreeRideModal from './components/FreeRideModal';
 import { getSavedGeminiKey, saveGeminiKey, clearGeminiKey } from './utils/aiRoadCopilot';
+import { prefetchCorridorTiles } from './utils/mapTilePrefetcher';
 
-const APP_VERSION = '1.4.1';
+const APP_VERSION = '1.6.0';
 
 applyMagicLinkIfPresent();
 
@@ -75,6 +76,7 @@ export default function App() {
   );
 
   const [startingStageId, setStartingStageId] = useState(null);
+  const [prefetchProgress, setPrefetchProgress] = useState({}); // { [stageId]: percent }
   const [activeNavStage, setActiveNavStage] = useState(null);
   const [activeNavRoute, setActiveNavRoute] = useState(null);
   const [showFreeRideModal, setShowFreeRideModal] = useState(false);
@@ -219,6 +221,42 @@ export default function App() {
     }
   }
 
+  async function handlePrefetchStageOffline(stage) {
+    if (!isOnline) {
+      alert('Precisas de ligação Wi-Fi ou 4G/5G para pré-descarregar o mapa da etapa.');
+      return;
+    }
+    const wps = waypointsByStage[stage.id] || [];
+    if (wps.length < 2) return;
+    setPrefetchProgress((prev) => ({ ...prev, [stage.id]: 5 }));
+    try {
+      const routeObj = await buildTurnByTurnRouteFromWaypoints(wps, stage);
+      saveStageNavRoute(stage.id, routeObj);
+      setPrefetchProgress((prev) => ({ ...prev, [stage.id]: 20 }));
+
+      await prefetchCorridorTiles(routeObj.polyline || [], (pct) => {
+        const mapped = 20 + Math.round(pct * 0.8);
+        setPrefetchProgress((prev) => ({ ...prev, [stage.id]: mapped }));
+      });
+
+      setPrefetchProgress((prev) => ({ ...prev, [stage.id]: 100 }));
+      setTimeout(() => {
+        setPrefetchProgress((prev) => {
+          const next = { ...prev };
+          delete next[stage.id];
+          return next;
+        });
+      }, 2200);
+    } catch (err) {
+      setPrefetchProgress((prev) => {
+        const next = { ...prev };
+        delete next[stage.id];
+        return next;
+      });
+      alert('Erro ao preparar etapa offline: ' + err.message);
+    }
+  }
+
   async function handleStartStage(stage) {
     const wps = waypointsByStage[stage.id] || [];
     setStartingStageId(stage.id);
@@ -227,6 +265,7 @@ export default function App() {
       if (isOnline) {
         routeObj = await buildTurnByTurnRouteFromWaypoints(wps, stage);
         saveStageNavRoute(stage.id, routeObj);
+        prefetchCorridorTiles(routeObj.polyline || []).catch(() => {});
       } else {
         routeObj = loadStageNavRoute(stage.id);
         if (!routeObj) {
@@ -291,6 +330,7 @@ export default function App() {
         tripId={selectedTripId}
         currentUserProfile={currentUserProfile}
         stage={activeNavStage}
+        stageWaypoints={waypointsByStage[activeNavStage.id] || []}
         routeData={activeNavRoute}
         onUpdateRouteData={(newRoute) => setActiveNavRoute(newRoute)}
         voiceEnabled={voiceEnabled}
@@ -668,17 +708,34 @@ export default function App() {
                   </span>
                 </div>
 
-                <button
-                  type="button"
-                  disabled={isStarting || wps.length < 2}
-                  onClick={() => handleStartStage(st)}
-                  className="w-full py-3.5 rounded-2xl text-sm font-black text-white shadow-lg flex items-center justify-center gap-2 transition active:scale-[0.99] disabled:opacity-50"
-                  style={{ background: 'linear-gradient(135deg, #059669, #047857)' }}
-                >
-                  {isStarting
-                    ? '⏳ A calcular curvas Turn-by-Turn...'
-                    : '🧭 Iniciar Etapa (Turn-by-Turn)'}
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={isStarting || wps.length < 2}
+                    onClick={() => handleStartStage(st)}
+                    className="flex-1 py-3.5 rounded-2xl text-sm font-black text-white shadow-lg flex items-center justify-center gap-2 transition active:scale-[0.99] disabled:opacity-50"
+                    style={{ background: 'linear-gradient(135deg, #059669, #047857)' }}
+                  >
+                    {isStarting
+                      ? '⏳ A calcular...'
+                      : '🧭 Iniciar Etapa'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!isOnline || wps.length < 2 || prefetchProgress[st.id] != null}
+                    onClick={() => handlePrefetchStageOffline(st)}
+                    className="df-input px-3.5 py-3.5 rounded-2xl text-xs font-extrabold shrink-0 disabled:opacity-50"
+                    title="Pré-descarregar curvas e blocos do mapa para zonas sem rede / túneis"
+                  >
+                    {prefetchProgress[st.id] != null
+                      ? prefetchProgress[st.id] === 100
+                        ? '✅ 100%'
+                        : `📥 ${prefetchProgress[st.id]}%`
+                      : hasOfflineCache
+                      ? '🗺️ Atualizar Offline'
+                      : '📥 Mapa Offline'}
+                  </button>
+                </div>
               </div>
             );
           })}

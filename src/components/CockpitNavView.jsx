@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import L from 'leaflet';
 import ManeuverGlyph from './ManeuverGlyph';
 import { getSupabaseClient } from '../lib/supabase';
+import { saveSharedParkedMotoPin } from '../utils/offlineStore';
 import {
   getSavedGeminiKey,
   fetchLocalWeatherTelemetry,
@@ -34,10 +35,24 @@ function getInitials(name = '') {
   return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
 }
 
+function computeBearingDegrees(lat1, lon1, lat2, lon2) {
+  const toRad = (d) => (d * Math.PI) / 180;
+  const toDeg = (r) => (r * 180) / Math.PI;
+  const phi1 = toRad(lat1);
+  const phi2 = toRad(lat2);
+  const dLon = toRad(lon2 - lon1);
+  const y = Math.sin(dLon) * Math.cos(phi2);
+  const x =
+    Math.cos(phi1) * Math.sin(phi2) -
+    Math.sin(phi1) * Math.cos(phi2) * Math.cos(dLon);
+  return (toDeg(Math.atan2(y, x)) + 360) % 360;
+}
+
 export default function CockpitNavView({
   tripId,
   currentUserProfile,
   stage,
+  stageWaypoints = [],
   routeData,
   onUpdateRouteData,
   onExitNavigation,
@@ -47,6 +62,11 @@ export default function CockpitNavView({
 }) {
   const supabase = getSupabaseClient();
   const [viewMode, setViewMode] = useState('cockpit'); // 'cockpit' | 'map'
+  const [fullscreenZone, setFullscreenZone] = useState('none'); // 'none' | 'tbt' | 'map'
+  const [wazeFollowMode, setWazeFollowMode] = useState(true); // true = Waze Heading-Up 2.5D + look-ahead; false = North-Up 2D overview
+  const [mapHeadingDeg, setMapHeadingDeg] = useState(0);
+  const lastTapTbtRef = useRef(0);
+  const lastTapMapRef = useRef(0);
   const [gpsPos, setGpsPos] = useState(null);
   const [gpsError, setGpsError] = useState('');
   const [simMode, setSimMode] = useState(false);
@@ -56,10 +76,21 @@ export default function CockpitNavView({
   const [roadSpeedLimit, setRoadSpeedLimit] = useState(null);
   const [currentStepIdx, setCurrentStepIdx] = useState(0);
 
-  // Pelotão / Grupo em Tempo Real (Supabase Realtime Presence)
+  // Estado de Rede / Modo Túnel & Relógio de Frescura GPS (1s)
+  const [isNetworkOnline, setIsNetworkOnline] = useState(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
+  const [nowTick, setNowTick] = useState(() => Date.now());
+
+  // Pelotão / Grupo em Tempo Real (Supabase Realtime Presence + Broadcast SOS/Parking)
   const [shareGroupLive, setShareGroupLive] = useState(true);
   const [groupRiders, setGroupRiders] = useState([]);
   const [realtimeStatus, setRealtimeStatus] = useState('connecting');
+
+  // Alertas SOS / Avaria & Pino de Estacionamento Partilhado
+  const [showSosModal, setShowSosModal] = useState(false);
+  const [incomingSosAlert, setIncomingSosAlert] = useState(null);
+  const [parkedConfirmToast, setParkedConfirmToast] = useState('');
 
   const lastSpokenStepIdRef = useRef('');
   const wakeLockRef = useRef(null);
@@ -71,6 +102,8 @@ export default function CockpitNavView({
   const lastBroadcastAtRef = useRef(0);
   const lastRerouteAtRef = useRef(0);
   const [rerouting, setRerouting] = useState(false);
+  const [offRouteMeters, setOffRouteMeters] = useState(0);
+  const [detourBannerDismissedAt, setDetourBannerDismissedAt] = useState(0);
 
   // Copiloto IA (Clima, Temperatura, Vento & Estado da Via)
   const [weatherData, setWeatherData] = useState(null);
@@ -90,6 +123,52 @@ export default function CockpitNavView({
   const myKey = currentUserProfile?.id || currentUserProfile?.email || 'local-rider';
   const myDisplayName = currentUserProfile?.displayName || 'Piloto';
   const myBikeLabel = currentUserProfile?.bikeLabel || '';
+
+  useEffect(() => {
+    const onOn = () => setIsNetworkOnline(true);
+    const onOff = () => setIsNetworkOnline(false);
+    window.addEventListener('online', onOn);
+    window.addEventListener('offline', onOff);
+    const timer = setInterval(() => setNowTick(Date.now()), 1000);
+    return () => {
+      window.removeEventListener('online', onOn);
+      window.removeEventListener('offline', onOff);
+      clearInterval(timer);
+    };
+  }, []);
+
+  function handleToggleFullscreenTbt() {
+    setFullscreenZone((prev) => (prev === 'tbt' ? 'none' : 'tbt'));
+  }
+
+  function handleToggleFullscreenMap() {
+    if (viewMode !== 'map') {
+      setViewMode('map');
+      setFullscreenZone('map');
+    } else {
+      setFullscreenZone((prev) => (prev === 'map' ? 'none' : 'map'));
+    }
+  }
+
+  function handleTouchTapTbt() {
+    const now = Date.now();
+    if (now - lastTapTbtRef.current < 320) {
+      lastTapTbtRef.current = 0;
+      handleToggleFullscreenTbt();
+    } else {
+      lastTapTbtRef.current = now;
+    }
+  }
+
+  function handleTouchTapMap() {
+    const now = Date.now();
+    if (now - lastTapMapRef.current < 320) {
+      lastTapMapRef.current = 0;
+      handleToggleFullscreenMap();
+    } else {
+      lastTapMapRef.current = now;
+    }
+  }
 
   // Manter ecrã do iPhone sempre ligado durante a condução
   useEffect(() => {
@@ -155,9 +234,15 @@ export default function CockpitNavView({
   // Modo Simulador
   useEffect(() => {
     if (!simMode || steps.length === 0) return;
-    const st = steps[Math.min(simStepIndex, steps.length - 1)];
+    const idx = Math.min(simStepIndex, steps.length - 1);
+    const st = steps[idx];
+    const nxt = steps[Math.min(idx + 1, steps.length - 1)];
     if (st) {
-      setGpsPos({ lat: st.lat, lon: st.lon, heading: 0, accuracy: 5 });
+      const simBearing =
+        nxt && (nxt.lat !== st.lat || nxt.lon !== st.lon)
+          ? computeBearingDegrees(st.lat, st.lon, nxt.lat, nxt.lon)
+          : 0;
+      setGpsPos({ lat: st.lat, lon: st.lon, heading: simBearing, accuracy: 5 });
       setCurrentSpeedKmh(st.fallbackSpeedLimit === 120 ? 118 : 64);
     }
   }, [simMode, simStepIndex, steps]);
@@ -204,6 +289,27 @@ export default function CockpitNavView({
           }
         });
         setGroupRiders(others);
+      })
+      .on('broadcast', { event: 'sos_alert' }, ({ payload }) => {
+        if (!payload || payload.senderKey === myKey) return;
+        setIncomingSosAlert(payload);
+        if (voiceEnabled && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+          window.speechSynthesis.cancel();
+          const utter = new SpeechSynthesisUtterance(
+            `Alerta do pelotão! ${payload.senderName} assinalou ${payload.reasonLabel}.`
+          );
+          utter.lang = 'pt-PT';
+          utter.rate = 1.02;
+          window.speechSynthesis.speak(utter);
+        }
+      })
+      .on('broadcast', { event: 'moto_parked' }, ({ payload }) => {
+        if (!payload || !tripId) return;
+        saveSharedParkedMotoPin(tripId, payload.pin);
+        if (payload.senderKey !== myKey) {
+          setParkedConfirmToast(`🅿️ ${payload.senderName} marcou o estacionamento das motas!`);
+          setTimeout(() => setParkedConfirmToast(''), 5000);
+        }
       })
       .subscribe((status) => {
         if (status === 'SUBSCRIBED') {
@@ -282,37 +388,112 @@ export default function CockpitNavView({
   }, [gpsPos, steps, simMode, simStepIndex]);
 
 
-  // Recálculo automático se sair da rota num Giro Livre (> 65m fora do traçado)
+  async function handleRecalculatePlannedStageDetour(isManualTrigger = false) {
+    if (!gpsPos || typeof gpsPos.lat !== 'number' || rerouting) return;
+    if (!isNetworkOnline) {
+      if (isManualTrigger) {
+        alert('Sem ligação à internet para recalcular o desvio. Continua a seguir o traçado offline.');
+      }
+      return;
+    }
+
+    const orderedWps =
+      Array.isArray(stageWaypoints) && stageWaypoints.length >= 2
+        ? stageWaypoints
+        : stopsProgress;
+
+    if (!orderedWps || orderedWps.length < 2) return;
+
+    let nextTargetIdx = orderedWps.length - 1;
+    for (let i = 1; i < orderedWps.length; i++) {
+      const wp = orderedWps[i];
+      const distToWp = haversineMeters(gpsPos.lat, gpsPos.lon, Number(wp.latitude), Number(wp.longitude));
+      const stopProg = stopsProgress.find((sp) => sp.id === wp.id);
+      const isAheadByProgress = stopProg ? stopProg.cumulativeDistMeters > coveredMeters + 120 : true;
+      if (distToWp > 120 && isAheadByProgress) {
+        nextTargetIdx = i;
+        break;
+      }
+    }
+
+    const remainingWps = orderedWps.slice(nextTargetIdx);
+    if (remainingWps.length === 0) return;
+
+    const newWaypointChain = [
+      {
+        id: 'detour-current-gps',
+        name: 'Posição Atual (Desvio)',
+        latitude: gpsPos.lat,
+        longitude: gpsPos.lon,
+        is_via_point: false,
+      },
+      ...remainingWps,
+    ];
+
+    setRerouting(true);
+    try {
+      const newRoute = await buildTurnByTurnRouteFromWaypoints(newWaypointChain, stage);
+      if (typeof onUpdateRouteData === 'function') {
+        onUpdateRouteData(newRoute);
+        setCurrentStepIdx(0);
+        setOffRouteMeters(0);
+        setDetourBannerDismissedAt(Date.now());
+        if (voiceEnabled && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+          window.speechSynthesis.cancel();
+          const targetName = remainingWps[0]?.name || 'próximo ponto';
+          const utter = new SpeechSynthesisUtterance(
+            `Desvio recalculado em direção a ${targetName}, mantendo o restante roteiro.`
+          );
+          utter.lang = 'pt-PT';
+          utter.rate = 1.02;
+          window.speechSynthesis.speak(utter);
+        }
+      }
+    } catch (err) {
+      if (isManualTrigger) {
+        alert('Não foi possível calcular o desvio: ' + err.message);
+      }
+    } finally {
+      setRerouting(false);
+    }
+  }
+
+  // Recálculo automático em Giro Livre (> 65m) ou monitorização de desvio grave (> 350m) em Etapa Planeada
   useEffect(() => {
-    if (!stage?.isFreeRide || !stage?.freeRideDestination || !gpsPos || simMode || rerouting) {
+    if (!gpsPos || simMode || rerouting) {
       return;
     }
     const poly = routeData?.polyline || [];
     if (poly.length < 2) return;
 
-    const offTrackMeters = minDistanceToPolylineMeters(gpsPos.lat, gpsPos.lon, poly);
+    const offTrackMeters = Math.round(minDistanceToPolylineMeters(gpsPos.lat, gpsPos.lon, poly));
+    setOffRouteMeters(offTrackMeters);
+
     const now = Date.now();
-    if (offTrackMeters > 65 && now - lastRerouteAtRef.current > 12000) {
-      lastRerouteAtRef.current = now;
-      setRerouting(true);
-      const dest = stage.freeRideDestination;
-      buildTurnByTurnRouteFromWaypoints(
-        [
-          { id: 're-origin', name: 'Posição Atual', latitude: gpsPos.lat, longitude: gpsPos.lon },
-          { id: 're-dest', name: dest.name, latitude: dest.lat, longitude: dest.lon },
-        ],
-        stage
-      )
-        .then((newRoute) => {
-          if (typeof onUpdateRouteData === 'function') {
-            onUpdateRouteData(newRoute);
-            setCurrentStepIdx(0);
-          }
-        })
-        .catch(() => {})
-        .finally(() => setRerouting(false));
+    if (stage?.isFreeRide && stage?.freeRideDestination) {
+      if (offTrackMeters > 65 && now - lastRerouteAtRef.current > 12000) {
+        lastRerouteAtRef.current = now;
+        setRerouting(true);
+        const dest = stage.freeRideDestination;
+        buildTurnByTurnRouteFromWaypoints(
+          [
+            { id: 're-origin', name: 'Posição Atual', latitude: gpsPos.lat, longitude: gpsPos.lon },
+            { id: 're-dest', name: dest.name, latitude: dest.lat, longitude: dest.lon },
+          ],
+          stage
+        )
+          .then((newRoute) => {
+            if (typeof onUpdateRouteData === 'function') {
+              onUpdateRouteData(newRoute);
+              setCurrentStepIdx(0);
+              setOffRouteMeters(0);
+            }
+          })
+          .catch(() => {})
+          .finally(() => setRerouting(false));
+      }
     }
-  }, [gpsPos?.lat, gpsPos?.lon, stage?.isFreeRide, simMode]);
+  }, [gpsPos?.lat, gpsPos?.lon, stage?.isFreeRide, simMode, routeData]);
 
   // Consulta o limite de velocidade da estrada atual
   useEffect(() => {
@@ -368,14 +549,22 @@ export default function CockpitNavView({
   const isOverSpeedLimit = currentSpeedKmh > effectiveSpeedLimit + speedMarginKmh;
 
   const ridersWithDistance = groupRiders
-    .map((r, idx) => ({
-      ...r,
-      color: RIDER_COLORS[idx % RIDER_COLORS.length],
-      distanceMeters:
-        gpsPos && typeof gpsPos.lat === 'number'
-          ? Math.round(haversineMeters(gpsPos.lat, gpsPos.lon, r.lat, r.lon))
-          : null,
-    }))
+    .map((r, idx) => {
+      const updatedMs = r.updatedAt ? new Date(r.updatedAt).getTime() : nowTick;
+      const ageSec = Math.max(0, Math.round((nowTick - updatedMs) / 1000));
+      const isStale = ageSec > 60;
+      return {
+        ...r,
+        ageSec,
+        isStale,
+        freshnessText: ageSec < 60 ? `há ${ageSec}s` : `há ${Math.floor(ageSec / 60)}m`,
+        color: isStale ? '#64748b' : RIDER_COLORS[idx % RIDER_COLORS.length],
+        distanceMeters:
+          gpsPos && typeof gpsPos.lat === 'number'
+            ? Math.round(haversineMeters(gpsPos.lat, gpsPos.lon, r.lat, r.lon))
+            : null,
+      };
+    })
     .sort((a, b) => (a.distanceMeters ?? 0) - (b.distanceMeters ?? 0));
 
   const farthestRider =
@@ -453,7 +642,21 @@ export default function CockpitNavView({
     window.speechSynthesis.speak(utter);
   }, [activeStep?.id, voiceEnabled]);
 
-  // Inicialização do Mapa Leaflet e redimensionamento automático ao rodar o telemóvel
+  // Atualiza rumo (heading) suavizado para orientação Waze Heading-Up
+  useEffect(() => {
+    if (!gpsPos) return;
+    let targetHeading = null;
+    if (typeof gpsPos.heading === 'number' && !isNaN(gpsPos.heading) && (currentSpeedKmh >= 6 || simMode)) {
+      targetHeading = gpsPos.heading;
+    } else if (activeStep && (activeStep.lat !== gpsPos.lat || activeStep.lon !== gpsPos.lon)) {
+      targetHeading = computeBearingDegrees(gpsPos.lat, gpsPos.lon, activeStep.lat, activeStep.lon);
+    }
+    if (targetHeading != null && !isNaN(targetHeading)) {
+      setMapHeadingDeg(Math.round(targetHeading));
+    }
+  }, [gpsPos?.lat, gpsPos?.lon, gpsPos?.heading, currentSpeedKmh, simMode, activeStep?.id]);
+
+  // Inicialização do Mapa Leaflet com comportamento dinâmico tipo Waze + suporte a ecrã inteiro
   useEffect(() => {
     if (viewMode !== 'map' || !mapElRef.current) return;
 
@@ -470,23 +673,26 @@ export default function CockpitNavView({
     const map = L.map(mapElRef.current, {
       zoomControl: false,
       attributionControl: false,
-    }).setView(initialCenter, 15);
+      doubleClickZoom: false, // Reservado para duplo toque em ecrã inteiro
+    }).setView(initialCenter, 16);
 
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 19,
     }).addTo(map);
 
     if (poly.length >= 2) {
-      L.polyline(poly, { color: '#5b9bd5', weight: 5, opacity: 0.9 }).addTo(map);
+      // Halo exterior escuro + linha azul viva estilo Waze
+      L.polyline(poly, { color: '#0f172a', weight: 9, opacity: 0.7 }).addTo(map);
+      L.polyline(poly, { color: '#38bdf8', weight: 5.5, opacity: 0.95 }).addTo(map);
     }
 
     stopsProgress.forEach((st, idx) => {
       if (st.is_via_point) return;
       const pin = L.divIcon({
         className: '',
-        html: `<div style="width:24px;height:24px;border-radius:999px;background:#1E466E;color:#fff;border:2px solid #fff;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:800;">${idx + 1}</div>`,
-        iconSize: [24, 24],
-        iconAnchor: [12, 12],
+        html: `<div class="waze-counter-rotate" style="width:26px;height:26px;border-radius:999px;background:#1E466E;color:#fff;border:2px solid #fff;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:800;box-shadow:0 2px 6px rgba(0,0,0,0.45);">${idx + 1}</div>`,
+        iconSize: [26, 26],
+        iconAnchor: [13, 13],
       });
       L.marker([st.latitude, st.longitude], { icon: pin })
         .addTo(map)
@@ -496,13 +702,19 @@ export default function CockpitNavView({
     const groupLayer = L.layerGroup().addTo(map);
     groupLayerRef.current = groupLayer;
 
+    // Cursor vetorial direcional estilo Waze (aponta sempre na direção da marcha)
     const motoIcon = L.divIcon({
       className: '',
-      html: `<div style="width:30px;height:30px;border-radius:999px;background:#10b981;color:#fff;border:3px solid #fff;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:900;box-shadow:0 0 0 6px rgba(16,185,129,0.3);">EU</div>`,
-      iconSize: [30, 30],
-      iconAnchor: [15, 15],
+      html: `<div class="waze-nav-cursor" style="width:42px;height:42px;display:flex;align-items:center;justify-content:center;">
+        <svg viewBox="0 0 48 48" width="42" height="42">
+          <circle cx="24" cy="24" r="20" fill="rgba(16,185,129,0.22)" />
+          <path d="M24 6 L39 39 L24 32 L9 39 Z" fill="#10b981" stroke="#ffffff" stroke-width="3" stroke-linejoin="round" />
+        </svg>
+      </div>`,
+      iconSize: [42, 42],
+      iconAnchor: [21, 21],
     });
-    motoMarkerRef.current = L.marker(initialCenter, { icon: motoIcon, zIndexOffset: 500 })
+    motoMarkerRef.current = L.marker(initialCenter, { icon: motoIcon, zIndexOffset: 600 })
       .addTo(map)
       .bindPopup(`<b>🏍️ ${myDisplayName} (Tu)</b>`);
 
@@ -526,13 +738,51 @@ export default function CockpitNavView({
       }
       groupLayerRef.current = null;
     };
-  }, [viewMode]);
+  }, [viewMode, routeData]);
 
+  // Recalcula tamanho do mapa sempre que entra ou sai de Ecrã Inteiro
   useEffect(() => {
-    if (viewMode === 'map' && mapInstRef.current && motoMarkerRef.current && gpsPos) {
-      motoMarkerRef.current.setLatLng([gpsPos.lat, gpsPos.lon]);
+    if (viewMode === 'map' && mapInstRef.current) {
+      const t = setTimeout(() => {
+        mapInstRef.current?.invalidateSize();
+      }, 160);
+      return () => clearTimeout(t);
     }
-  }, [gpsPos, viewMode]);
+  }, [fullscreenZone, viewMode]);
+
+  // Câmara dinâmica tipo Waze: zoom adaptativo à velocidade + deslocamento para a frente (look-ahead)
+  useEffect(() => {
+    if (viewMode !== 'map' || !mapInstRef.current || !motoMarkerRef.current || !gpsPos) return;
+    const map = mapInstRef.current;
+    motoMarkerRef.current.setLatLng([gpsPos.lat, gpsPos.lon]);
+
+    if (!wazeFollowMode) {
+      map.panTo([gpsPos.lat, gpsPos.lon], { animate: true, duration: 0.45 });
+      return;
+    }
+
+    // Zoom dinâmico conforme velocidade atual (mais perto em cidade/rotundas, mais aberto em estrada rápida)
+    let targetZoom = 16;
+    if (currentSpeedKmh >= 105) targetZoom = 14;
+    else if (currentSpeedKmh >= 75) targetZoom = 15;
+    else if (currentSpeedKmh >= 40) targetZoom = 16;
+    else targetZoom = 17;
+
+    // Look-ahead: projeta o centro da câmara ~140m a ~380m à frente da mota segundo o rumo atual
+    const lookAheadMeters = currentSpeedKmh >= 85 ? 360 : currentSpeedKmh >= 45 ? 210 : 110;
+    const rad = (mapHeadingDeg * Math.PI) / 180;
+    const dLat = (lookAheadMeters * Math.cos(rad)) / 111320;
+    const dLon =
+      (lookAheadMeters * Math.sin(rad)) /
+      (111320 * Math.max(0.2, Math.cos((gpsPos.lat * Math.PI) / 180)));
+
+    const aheadCenter = [gpsPos.lat + dLat, gpsPos.lon + dLon];
+    if (Math.abs(map.getZoom() - targetZoom) >= 1) {
+      map.setView(aheadCenter, targetZoom, { animate: true, duration: 0.65 });
+    } else {
+      map.panTo(aheadCenter, { animate: true, duration: 0.55 });
+    }
+  }, [gpsPos?.lat, gpsPos?.lon, currentSpeedKmh, mapHeadingDeg, wazeFollowMode, viewMode]);
 
   useEffect(() => {
     if (viewMode !== 'map' || !groupLayerRef.current) return;
@@ -545,26 +795,102 @@ export default function CockpitNavView({
         rider.distanceMeters != null ? formatRemainingKm(rider.distanceMeters) : '';
       const riderIcon = L.divIcon({
         className: '',
-        html: `<div style="display:flex;flex-direction:column;align-items:center;">
-          <div style="width:32px;height:32px;border-radius:999px;background:${rider.color};color:#fff;border:2.5px solid #fff;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:900;box-shadow:0 3px 10px rgba(0,0,0,0.45);">${initials}</div>
-          <div style="margin-top:2px;background:rgba(9,18,29,0.88);color:#fff;padding:1px 5px;border-radius:6px;font-size:9.5px;font-weight:800;white-space:nowrap;border:1px solid rgba(255,255,255,0.2);">${rider.displayName.split(' ')[0]} · ${rider.speedKmh}km/h</div>
+        html: `<div class="waze-counter-rotate" style="transform: rotate(${
+          wazeFollowMode ? mapHeadingDeg : 0
+        }deg); display:flex;flex-direction:column;align-items:center;opacity:${rider.isStale ? '0.68' : '1'};">
+          <div style="width:32px;height:32px;border-radius:999px;background:${rider.color};color:#fff;border:${
+          rider.isStale ? '2px dashed #fbbf24' : '2.5px solid #fff'
+        };display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:900;box-shadow:0 3px 10px rgba(0,0,0,0.45);">${initials}</div>
+          <div style="margin-top:2px;background:rgba(9,18,29,0.92);color:${
+            rider.isStale ? '#fcd34d' : '#fff'
+          };padding:1px 5px;border-radius:6px;font-size:9.5px;font-weight:800;white-space:nowrap;border:1px solid rgba(255,255,255,0.2);">${
+          rider.displayName.split(' ')[0]
+        } · ${rider.speedKmh}km/h · ${rider.freshnessText}</div>
         </div>`,
-        iconSize: [76, 48],
-        iconAnchor: [38, 16],
+        iconSize: [96, 48],
+        iconAnchor: [48, 16],
       });
 
-      L.marker([rider.lat, rider.lon], { icon: riderIcon, zIndexOffset: 400 })
+      L.marker([rider.lat, rider.lon], { icon: riderIcon, zIndexOffset: rider.isStale ? 300 : 400 })
         .addTo(layer)
         .bindPopup(
           `<div style="font-size:12px;">
             <b>🏍️ ${rider.displayName}</b>
             ${rider.bikeLabel ? `<br/><span style="color:#475569;">${rider.bikeLabel}</span>` : ''}
             <br/>Velocidade: <b>${rider.speedKmh} km/h</b>
+            <br/>Sinal GPS: <b style="color:${rider.isStale ? '#d97706' : '#059669'};">${rider.freshnessText}${
+            rider.isStale ? ' (sem rede)' : ''
+          }</b>
             ${distLabel ? `<br/>Distância a ti: <b>${distLabel}</b>` : ''}
           </div>`
         );
     });
   }, [ridersWithDistance, viewMode]);
+
+  async function handleSendSosBroadcast(reasonCode, reasonLabel) {
+    setShowSosModal(false);
+    const pos = gpsPos || (steps[0] ? { lat: steps[0].lat, lon: steps[0].lon } : null);
+    if (!pos) {
+      alert('Sem coordenadas GPS disponíveis para enviar o alerta.');
+      return;
+    }
+    const payload = {
+      id: `${Date.now()}`,
+      senderKey: myKey,
+      senderName: myDisplayName,
+      bikeLabel: myBikeLabel,
+      reasonCode,
+      reasonLabel,
+      lat: pos.lat,
+      lon: pos.lon,
+      sentAt: new Date().toISOString(),
+    };
+    if (channelRef.current && realtimeStatus === 'connected') {
+      await channelRef.current.send({
+        type: 'broadcast',
+        event: 'sos_alert',
+        payload,
+      });
+    }
+    setParkedConfirmToast(`🆘 Alerta "${reasonLabel}" enviado ao pelotão!`);
+    setTimeout(() => setParkedConfirmToast(''), 4500);
+  }
+
+  async function handleParkMotoAndShare() {
+    const pos = gpsPos || (steps[steps.length - 1] ? { lat: steps[steps.length - 1].lat, lon: steps[steps.length - 1].lon } : null);
+    if (!pos) {
+      alert('Sem sinal GPS atual para marcar o estacionamento.');
+      return;
+    }
+    const pinObj = {
+      label: stage?.destination_name
+        ? `Motas Estacionadas — ${stage.destination_name}`
+        : `Motas Estacionadas — ${stage?.title || 'Paragem'}`,
+      latitude: pos.lat,
+      longitude: pos.lon,
+      accuracy: pos.accuracy || 0,
+      note: `Marcado via MotoAtlas Road por ${myDisplayName}`,
+      photo: '',
+      savedAt: new Date().toISOString(),
+      isPlanned: false,
+    };
+    if (tripId) {
+      saveSharedParkedMotoPin(tripId, pinObj);
+    }
+    if (channelRef.current && realtimeStatus === 'connected') {
+      await channelRef.current.send({
+        type: 'broadcast',
+        event: 'moto_parked',
+        payload: {
+          senderKey: myKey,
+          senderName: myDisplayName,
+          pin: pinObj,
+        },
+      });
+    }
+    setParkedConfirmToast('🅿️ Posição da mota gravada e partilhada com o MotoAtlas Tour!');
+    setTimeout(() => setParkedConfirmToast(''), 4500);
+  }
 
   function handleFitAllPeloton() {
     if (!mapInstRef.current) return;
@@ -582,17 +908,31 @@ export default function CockpitNavView({
     }
   }
 
+  const isFullscreenTbt = fullscreenZone === 'tbt';
+  const isFullscreenMap = fullscreenZone === 'map' && viewMode === 'map';
+
   return (
     <div
-      className="fixed inset-0 z-50 flex flex-col landscape:grid landscape:grid-cols-12 landscape:gap-2.5 landscape:p-2.5 safe-x select-none overflow-hidden"
+      className={`fixed inset-0 z-50 flex flex-col ${
+        fullscreenZone === 'none'
+          ? 'landscape:grid landscape:grid-cols-12 landscape:gap-2.5 landscape:p-2.5'
+          : 'p-2'
+      } safe-x select-none overflow-hidden`}
       style={{ background: '#09121d', color: '#f8fafc' }}
     >
       {/* =====================================================================
-          COLUNA ESQUERDA (Landscape 7/12) / TOPO (Portrait):
-          1. CARTÃO TURN-BY-TURN + "A SEGUIR"
-          2. PRÓXIMA PARAGEM + BARRA DE PROGRESSO % E ETA (em Landscape)
+          COLUNA ESQUERDA (Landscape 7/12 ou Ecrã Inteiro TBT) / TOPO (Portrait):
+          Duplo toque/clique expande ou restaura o ecrã inteiro
          ===================================================================== */}
-      <div className="landscape:col-span-7 flex flex-col justify-between min-h-0 shrink-0 landscape:shrink">
+      {!isFullscreenMap && (
+      <div
+        onDoubleClick={handleToggleFullscreenTbt}
+        onTouchEnd={handleTouchTapTbt}
+        title="Duplo toque para Ecrã Inteiro Turn-by-Turn"
+        className={`${
+          isFullscreenTbt ? 'flex-1 w-full h-full' : 'landscape:col-span-7 shrink-0 landscape:shrink'
+        } flex flex-col justify-between min-h-0 cursor-pointer`}
+      >
         {/* Cartão Principal Turn-by-Turn */}
         <div
           className="px-4 pt-3 pb-3 landscape:p-3.5 landscape:rounded-2xl shadow-lg"
@@ -607,6 +947,30 @@ export default function CockpitNavView({
               {stage?.isFreeRide ? '⚡ Giro Livre' : `Dia ${stage?.day_number}`} · {stage?.title}
             </span>
             <div className="flex items-center gap-1.5 shrink-0">
+              {!isNetworkOnline && (
+                <span className="px-2 py-1 rounded-lg text-[10px] font-black bg-amber-500/25 text-amber-300 border border-amber-400/40">
+                  🚇 Túnel/Offline
+                </span>
+              )}
+              {!stage?.isFreeRide && (
+                <button
+                  type="button"
+                  disabled={rerouting}
+                  onClick={() => handleRecalculatePlannedStageDetour(true)}
+                  className="px-2.5 py-1.5 rounded-lg text-xs font-extrabold text-white border border-amber-400/40 disabled:opacity-50"
+                  style={{ background: offRouteMeters > 350 ? '#d97706' : 'rgba(255,255,255,0.1)' }}
+                  title="Recalcular desvio até ao próximo waypoint"
+                >
+                  {rerouting ? '⏳' : '🚧 Desvio'}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowSosModal(true)}
+                className="px-2.5 py-1.5 rounded-lg text-xs font-black bg-red-600 text-white shadow"
+              >
+                🆘 SOS
+              </button>
               <button
                 type="button"
                 onClick={onToggleVoice}
@@ -660,9 +1024,23 @@ export default function CockpitNavView({
                   <div className="text-3xl landscape:text-4xl font-black tracking-tight text-emerald-400 leading-none">
                     {rerouting ? '🔄 A recalcular...' : formatManeuverDistance(distToManeuverMeters)}
                   </div>
-                  <span className="hidden landscape:inline-block text-[10px] font-extrabold uppercase tracking-wider text-amber-300 truncate max-w-[140px]">
-                    {stage?.isFreeRide ? '⚡ Livre' : `Dia ${stage?.day_number}`}
-                  </span>
+                  <div className="flex items-center gap-1.5">
+                    {isFullscreenTbt && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setFullscreenZone('none');
+                        }}
+                        className="px-2.5 py-1 rounded-lg text-[11px] font-extrabold bg-white/15 text-white border border-white/25"
+                      >
+                        ⤢ Dividir Ecrã
+                      </button>
+                    )}
+                    <span className="hidden landscape:inline-block text-[10px] font-extrabold uppercase tracking-wider text-amber-300 truncate max-w-[140px]">
+                      {stage?.isFreeRide ? '⚡ Livre' : `Dia ${stage?.day_number}`}
+                    </span>
+                  </div>
                 </div>
                 <div className="text-lg landscape:text-xl font-extrabold text-white leading-tight mt-1 line-clamp-2">
                   {activeStep.shortAction}
@@ -676,6 +1054,79 @@ export default function CockpitNavView({
             </div>
           ) : (
             <div className="text-sm font-bold text-slate-300 py-4">A calcular manobras...</div>
+          )}
+
+          {/* Aviso de Desvio Grave (> 350m fora da rota planeada) — nunca apaga o roteiro sem confirmação */}
+          {!stage?.isFreeRide &&
+            offRouteMeters > 350 &&
+            Date.now() - detourBannerDismissedAt > 30000 && (
+              <div
+                className="mt-2.5 px-3 py-2 rounded-xl flex items-center justify-between gap-2"
+                style={{ background: 'rgba(180, 83, 9, 0.85)', border: '1.5px solid #fbbf24' }}
+              >
+                <div className="min-w-0">
+                  <div className="text-[11px] font-black uppercase text-amber-200">
+                    ⚠️ Fora da rota ({formatRemainingKm(offRouteMeters)})
+                  </div>
+                  <div className="text-[11px] text-white truncate">
+                    Via cortada ou engano? Recalcular até ao próximo ponto?
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    disabled={rerouting}
+                    onClick={() => handleRecalculatePlannedStageDetour(true)}
+                    className="px-2.5 py-1.5 rounded-lg text-xs font-black bg-emerald-600 text-white shadow"
+                  >
+                    {rerouting ? '⏳...' : '🔄 Recalcular'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDetourBannerDismissedAt(Date.now())}
+                    className="px-2 py-1.5 rounded-lg text-xs font-bold bg-black/40 text-amber-100"
+                    title="Ignorar e manter rota original"
+                  >
+                    ✕
+                  </button>
+                </div>
+              </div>
+            )}
+
+          {isFullscreenTbt && (
+            <div
+              className="mt-3 px-4 py-3 rounded-2xl flex items-center justify-between gap-3"
+              style={{ background: 'rgba(9,18,29,0.75)', border: '1.5px solid rgba(255,255,255,0.16)' }}
+            >
+              <div className="flex items-baseline gap-2">
+                <span
+                  className="text-5xl font-black leading-none"
+                  style={{ color: isOverSpeedLimit ? '#f87171' : '#ffffff' }}
+                >
+                  {currentSpeedKmh}
+                </span>
+                <span className="text-xs font-bold text-slate-400">km/h</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setViewMode('map');
+                    setFullscreenZone('map');
+                  }}
+                  className="px-3 py-2 rounded-xl text-xs font-extrabold bg-sky-700 text-white"
+                >
+                  🗺️ Mapa
+                </button>
+                <div
+                  className="w-14 h-14 rounded-full bg-white text-slate-950 flex items-center justify-center font-black text-xl shadow"
+                  style={{ border: '5px solid #dc2626' }}
+                >
+                  {effectiveSpeedLimit}
+                </div>
+              </div>
+            </div>
           )}
 
           {/* Sub-cartão compacto: Próxima curva / rotunda a seguir */}
@@ -758,13 +1209,52 @@ export default function CockpitNavView({
         </div>
       </div>
 
+      </div>
+      )}
+
       {/* =====================================================================
-          COLUNA DIREITA (Landscape 5/12) / CENTRO (Portrait):
-          VELOCÍMETRO + SINAL DE LIMITE + PELOTÃO + CONTROLOS (ou Mapa em Tempo Real)
+          COLUNA DIREITA (Landscape 5/12 ou Ecrã Inteiro Mapa) / CENTRO (Portrait):
+          VELOCÍMETRO + SINAL DE LIMITE + PELOTÃO + CONTROLOS (ou Mapa tipo Waze)
          ===================================================================== */}
-      <div className="flex-1 landscape:col-span-5 flex flex-col justify-between px-4 py-2 landscape:p-0 min-h-0">
+      {!isFullscreenTbt && (
+      <div
+        className={`${
+          isFullscreenMap ? 'flex-1 w-full h-full p-0' : 'flex-1 landscape:col-span-5 px-4 py-2 landscape:p-0'
+        } flex flex-col justify-between min-h-0`}
+      >
         {/* Barra de Controlos Superiores em Landscape */}
         <div className="hidden landscape:flex items-center justify-between gap-1.5 mb-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setShowSosModal(true)}
+            className="px-3 py-2 rounded-xl text-xs font-black bg-red-600 text-white shadow"
+            title="Enviar alerta de paragem/avaria ao pelotão"
+          >
+            🆘 SOS
+          </button>
+
+          {!stage?.isFreeRide && (
+            <button
+              type="button"
+              disabled={rerouting}
+              onClick={() => handleRecalculatePlannedStageDetour(true)}
+              className="px-2.5 py-2 rounded-xl text-xs font-extrabold text-white border border-amber-400/40 disabled:opacity-50"
+              style={{ background: offRouteMeters > 350 ? '#d97706' : '#1e293b' }}
+              title="Recalcular desvio por estrada cortada ou engano até ao próximo ponto do roteiro"
+            >
+              {rerouting ? '⏳' : '🚧 Desvio'}
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={handleParkMotoAndShare}
+            className="px-2.5 py-2 rounded-xl text-xs font-extrabold bg-emerald-700 text-white"
+            title="Marcar estacionamento das motas e partilhar com o Tour"
+          >
+            🅿️ Estacionar
+          </button>
+
           <button
             type="button"
             onClick={onToggleVoice}
@@ -803,12 +1293,56 @@ export default function CockpitNavView({
         </div>
 
         {viewMode === 'map' ? (
-          <div className="relative flex-1 w-full rounded-2xl overflow-hidden border border-slate-700 min-h-0">
-            <div ref={mapElRef} className="w-full h-full" />
-
-            {/* Barra Superior Flutuante: Estado do Pelotão & Partilha GPS */}
+          <div
+            onDoubleClick={handleToggleFullscreenMap}
+            onTouchEnd={handleTouchTapMap}
+            title="Duplo toque para alternar Mapa em Ecrã Inteiro"
+            className="relative flex-1 w-full rounded-2xl overflow-hidden border border-slate-700 min-h-0 waze-map-viewport"
+          >
+            {/* Contentor do mapa com rotação dinâmica Waze Heading-Up + ligeira inclinação 2.5D */}
             <div
-              className="absolute top-2 left-2 right-2 z-[400] px-2.5 py-1.5 rounded-xl flex items-center justify-between gap-1.5 shadow-lg"
+              className="waze-map-rotator"
+              style={{
+                transform: wazeFollowMode
+                  ? `rotateX(22deg) rotateZ(${-mapHeadingDeg}deg)`
+                  : 'rotateX(0deg) rotateZ(0deg)',
+              }}
+            >
+              <div ref={mapElRef} className="w-full h-full" />
+            </div>
+
+            {/* HUD Compacto da Próxima Manobra quando o Mapa está em Ecrã Inteiro */}
+            {isFullscreenMap && activeStep && (
+              <div
+                className="absolute top-2 left-2 z-[420] px-3 py-2 rounded-2xl flex items-center gap-2.5 shadow-xl max-w-[68%]"
+                style={{
+                  background: 'linear-gradient(135deg, rgba(17,37,60,0.95), rgba(30,68,102,0.95))',
+                  border: '1.5px solid rgba(255,255,255,0.2)',
+                }}
+              >
+                <ManeuverGlyph
+                  iconKind={activeStep.iconKind}
+                  exitNumber={activeStep.exitNumber}
+                  size={34}
+                  color="#ffffff"
+                />
+                <div className="min-w-0">
+                  <div className="text-base font-black text-emerald-400 leading-none">
+                    {formatManeuverDistance(distToManeuverMeters)}
+                  </div>
+                  <div className="text-xs font-extrabold text-white truncate mt-0.5">
+                    {activeStep.shortAction}
+                    {activeStep.roadName ? ` · ${activeStep.roadName}` : ''}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Barra Superior Flutuante: Estado do Pelotão, Modo Waze 3D & Ecrã Inteiro */}
+            <div
+              className={`absolute ${
+                isFullscreenMap ? 'top-16 left-2 right-2' : 'top-2 left-2 right-2'
+              } z-[400] px-2.5 py-1.5 rounded-xl flex items-center justify-between gap-1.5 shadow-lg`}
               style={{ background: 'rgba(13,21,32,0.92)', border: '1px solid rgba(255,255,255,0.16)' }}
             >
               <div className="min-w-0">
@@ -829,18 +1363,46 @@ export default function CockpitNavView({
                           (r) =>
                             `${r.displayName.split(' ')[0]} (${
                               r.distanceMeters != null ? formatRemainingKm(r.distanceMeters) : '--'
-                            })`
+                            } · ${r.freshnessText})`
                         )
                         .join(' · ')}
                 </div>
               </div>
 
               <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setWazeFollowMode((v) => !v);
+                  }}
+                  className="px-2 py-1 rounded-lg text-[10.5px] font-extrabold text-white"
+                  style={{ background: wazeFollowMode ? '#0284c7' : '#334155' }}
+                  title="Alternar entre Rumo Waze 3D (Heading-Up) e Norte 2D"
+                >
+                  {wazeFollowMode ? '🧭 3D' : '🗺️ N'}
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleToggleFullscreenMap();
+                  }}
+                  className="px-2 py-1 rounded-lg text-[10.5px] font-extrabold bg-slate-700 text-white"
+                  title="Expandir ou dividir ecrã do mapa (também com duplo toque)"
+                >
+                  {isFullscreenMap ? '⤡' : '⤢'}
+                </button>
                 {ridersWithDistance.length > 0 && (
                   <button
                     type="button"
-                    onClick={handleFitAllPeloton}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setWazeFollowMode(false);
+                      handleFitAllPeloton();
+                    }}
                     className="px-2 py-1 rounded-lg text-[10.5px] font-bold bg-sky-700 text-white"
+                    title="Enquadrar todo o pelotão"
                   >
                     🎯
                   </button>
@@ -984,25 +1546,35 @@ export default function CockpitNavView({
               </button>
             </div>
 
-            {/* Cartão Compacto do Pelotão */}
-            <button
-              type="button"
-              onClick={() => setViewMode('map')}
-              className="w-full px-3 py-2 rounded-2xl flex items-center justify-between text-xs transition shrink-0"
-              style={{ background: '#131e2c', border: '1px solid #223244' }}
-            >
-              <span className="font-bold text-slate-200 truncate">
-                🏍️{' '}
-                {ridersWithDistance.length === 0
-                  ? shareGroupLive
-                    ? 'Pelotão: a partilhar GPS'
-                    : 'Pelotão: GPS pausado'
-                  : `${ridersWithDistance.length} mota(s) · máx ${formatRemainingKm(
-                      farthestRider?.distanceMeters || 0
-                    )}`}
-              </span>
-              <span className="font-bold text-sky-400 shrink-0 ml-1">Mapa →</span>
-            </button>
+            {/* Cartão Compacto do Pelotão (com Frescura GPS & Modo Túnel) */}
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setViewMode('map')}
+                className="flex-1 min-w-0 px-3 py-2 rounded-2xl flex items-center justify-between text-xs transition"
+                style={{ background: '#131e2c', border: '1px solid #223244' }}
+              >
+                <span className="font-bold text-slate-200 truncate">
+                  {!isNetworkOnline ? '🚇 Offline · ' : '🏍️ '}
+                  {ridersWithDistance.length === 0
+                    ? shareGroupLive
+                      ? 'Pelotão: GPS ativo'
+                      : 'Pelotão: pausado'
+                    : `${ridersWithDistance.length} mota(s) · máx ${formatRemainingKm(
+                        farthestRider?.distanceMeters || 0
+                      )} (${farthestRider?.freshnessText})`}
+                </span>
+                <span className="font-bold text-sky-400 shrink-0 ml-1">Mapa →</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleParkMotoAndShare}
+                className="landscape:hidden px-3 py-2 rounded-2xl text-xs font-extrabold bg-emerald-700 text-white shrink-0"
+                title="Marcar onde estacionaste a mota (sincroniza com MotoAtlas Tour)"
+              >
+                🅿️ Mota
+              </button>
+            </div>
 
             {/* Controlo rápido de Simulação */}
             <div className="flex items-center justify-center gap-1.5 shrink-0">
@@ -1043,6 +1615,9 @@ export default function CockpitNavView({
           </div>
         )}
       </div>
+
+      </div>
+      )}
 
       {/* =====================================================================
           RODAPÉ DE TELEMETRIA (Apenas em Portrait — em Landscape já está à esquerda)
@@ -1195,6 +1770,134 @@ export default function CockpitNavView({
               >
                 {aiLoading ? '⏳ A atualizar...' : '🔄 Atualizar & Ouvir no Capacete'}
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Toast de Confirmação (SOS enviado ou Estacionamento partilhado) */}
+      {parkedConfirmToast && (
+        <div
+          className="fixed top-4 left-1/2 -translate-x-1/2 z-[75] px-4 py-2.5 rounded-2xl text-xs font-extrabold text-white shadow-2xl"
+          style={{ background: '#0f172a', border: '1.5px solid #d6ba82' }}
+        >
+          {parkedConfirmToast}
+        </div>
+      )}
+
+      {/* Banner de Alerta SOS / Avaria Recebido de um Companheiro do Pelotão */}
+      {incomingSosAlert && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
+          <div
+            className="w-full max-w-md rounded-3xl p-5 space-y-4 shadow-2xl text-center"
+            style={{ background: '#450a0a', border: '3px solid #ef4444', color: '#ffffff' }}
+          >
+            <div className="text-4xl">🆘</div>
+            <div>
+              <div className="text-xs font-extrabold uppercase tracking-wider text-red-300">
+                Alerta do Pelotão
+              </div>
+              <h3 className="text-xl font-black m-0 mt-1">
+                {incomingSosAlert.senderName}
+              </h3>
+              {incomingSosAlert.bikeLabel && (
+                <div className="text-xs text-red-200 mt-0.5">{incomingSosAlert.bikeLabel}</div>
+              )}
+              <div className="mt-2 inline-block px-3.5 py-1.5 rounded-xl bg-red-600 text-sm font-black">
+                {incomingSosAlert.reasonLabel}
+              </div>
+              {gpsPos && typeof incomingSosAlert.lat === 'number' && (
+                <div className="text-xs text-red-200 mt-2">
+                  Distância atual:{' '}
+                  <b>
+                    {formatRemainingKm(
+                      haversineMeters(
+                        gpsPos.lat,
+                        gpsPos.lon,
+                        incomingSosAlert.lat,
+                        incomingSosAlert.lon
+                      )
+                    )}
+                  </b>
+                </div>
+              )}
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  const destLat = incomingSosAlert.lat;
+                  const destLon = incomingSosAlert.lon;
+                  const destName = `SOS: ${incomingSosAlert.senderName}`;
+                  setIncomingSosAlert(null);
+                  if (gpsPos && typeof onUpdateRouteData === 'function') {
+                    buildTurnByTurnRouteFromWaypoints(
+                      [
+                        { id: 'sos-o', name: 'Posição Atual', latitude: gpsPos.lat, longitude: gpsPos.lon },
+                        { id: 'sos-d', name: destName, latitude: destLat, longitude: destLon },
+                      ],
+                      { ...stage, title: destName, isFreeRide: true, freeRideDestination: { name: destName, lat: destLat, lon: destLon } }
+                    )
+                      .then((r) => {
+                        onUpdateRouteData(r);
+                        setCurrentStepIdx(0);
+                      })
+                      .catch(() => {});
+                  }
+                }}
+                className="py-3.5 rounded-2xl text-xs font-black bg-emerald-600 text-white shadow"
+              >
+                🧭 Navegar até Colega
+              </button>
+              <button
+                type="button"
+                onClick={() => setIncomingSosAlert(null)}
+                className="py-3.5 rounded-2xl text-xs font-black bg-slate-900 text-white border border-white/25"
+              >
+                ✓ Entendido
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal SOS / Avaria com Botões Grandes (Ergonomia para Luvas) */}
+      {showSosModal && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
+          <div
+            className="w-full max-w-md rounded-3xl p-4 space-y-3 shadow-2xl"
+            style={{ background: '#131e2c', border: '2px solid #ef4444', color: '#f8fafc' }}
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-black m-0 text-red-400">
+                🆘 Enviar Alerta ao Pelotão
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowSosModal(false)}
+                className="px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-800 text-slate-200"
+              >
+                Cancelar
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              {[
+                { code: 'fuel', label: '⛽ Reserva / Combustível', bg: '#b45309' },
+                { code: 'mechanical', label: '🔧 Furo / Avaria', bg: '#dc2626' },
+                { code: 'regroup', label: '✋ Paragem / Reagrupar', bg: '#1d4ed8' },
+                { code: 'emergency', label: '🚑 Emergência Médica', bg: '#991b1b' },
+              ].map((btn) => (
+                <button
+                  key={btn.code}
+                  type="button"
+                  onClick={() => handleSendSosBroadcast(btn.code, btn.label)}
+                  className="py-4 px-3 rounded-2xl text-xs font-black text-white shadow text-center active:scale-[0.98] transition"
+                  style={{ background: btn.bg }}
+                >
+                  {btn.label}
+                </button>
+              ))}
             </div>
           </div>
         </div>

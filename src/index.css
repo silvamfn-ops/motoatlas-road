@@ -298,3 +298,39 @@ html, body {
   padding-top: max(10px, env(safe-area-inset-top));
   padding-bottom: max(10px, env(safe-area-inset-bottom));
 }
+
+/* MotoAtlas Road v1.6.0: Waze-style 2.5D Heading-Up Map & Fullscreen Transitions */
+.waze-map-viewport {
+  perspective: 950px;
+  overflow: hidden;
+  background: #0d1624;
+}
+
+.waze-map-rotator {
+  position: absolute;
+  width: 175%;
+  height: 175%;
+  left: -37.5%;
+  top: -37.5%;
+  transition: transform 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+  transform-origin: 50% 58%;
+  will-change: transform;
+}
+
+.waze-counter-rotate {
+  transition: transform 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+@keyframes pulseNavArrow {
+  0%, 100% {
+    filter: drop-shadow(0 0 6px rgba(16, 185, 129, 0.75));
+  }
+  50% {
+    filter: drop-shadow(0 0 14px rgba(52, 211, 153, 0.95));
+  }
+}
+
+.waze-nav-cursor {
+  animation: pulseNavArrow 2.2s infinite ease-in-out;
+}
