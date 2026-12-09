@@ -336,30 +336,33 @@ html, body {
 }
 
 /* ==========================================================================
-   MotoAtlas Road v1.7.0: Futuristic Cockpit HUD & Night/Sun Map Styling
+   MotoAtlas Road v1.8.0: Waze Dark Split Map, Expanded TBT & Pure Black Focus
    ========================================================================== */
 .hud-glass-panel {
-  background: rgba(11, 20, 34, 0.78);
+  background: rgba(11, 18, 28, 0.88);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
   border: 1px solid rgba(56, 189, 248, 0.24);
-  box-shadow: 0 10px 30px rgba(2, 6, 23, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  box-shadow: 0 10px 28px rgba(2, 6, 23, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.07);
 }
 
 .hud-glass-tbt {
-  background: linear-gradient(135deg, rgba(12, 26, 46, 0.88), rgba(22, 54, 88, 0.86));
+  background: linear-gradient(155deg, rgba(13, 27, 46, 0.94), rgba(18, 43, 70, 0.92));
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
   border: 1px solid rgba(56, 189, 248, 0.34);
-  box-shadow: 0 12px 32px rgba(2, 6, 23, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  box-shadow: 0 12px 32px rgba(2, 6, 23, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.12);
 }
 
-/* Night-mode dark map tile filter (CarPlay / Waze Night look using standard OSM tiles) */
+/* Waze-style Dark Slate Night Map Tiles (rich dark blue-grey background + crisp bright roads) */
+.hud-night-tiles {
+  background: #17212b !important;
+}
 .hud-night-tiles .leaflet-tile-pane {
-  filter: invert(100%) hue-rotate(180deg) brightness(92%) contrast(94%) saturate(125%);
+  filter: invert(100%) hue-rotate(195deg) brightness(86%) contrast(112%) saturate(145%);
 }
 
-/* Subtle atmospheric horizon vignette on the 2.5D map viewport */
+/* Subtle top/bottom vignette on the 2.5D map viewport */
 .hud-horizon-glow::after {
   content: '';
   position: absolute;
@@ -368,10 +371,10 @@ html, body {
   z-index: 380;
   background: linear-gradient(
     180deg,
-    rgba(6, 13, 24, 0.78) 0%,
-    rgba(6, 13, 24, 0.18) 22%,
-    rgba(6, 13, 24, 0) 48%,
-    rgba(6, 13, 24, 0.32) 100%
+    rgba(10, 17, 26, 0.55) 0%,
+    rgba(10, 17, 26, 0) 18%,
+    rgba(10, 17, 26, 0) 82%,
+    rgba(10, 17, 26, 0.35) 100%
   );
 }
 
@@ -382,7 +385,7 @@ html, body {
 }
 
 .cockpit-sun-mode .hud-glass-panel {
-  background: rgba(255, 255, 255, 0.92) !important;
+  background: rgba(255, 255, 255, 0.94) !important;
   border: 1.5px solid #cbd5e1 !important;
   color: #0f172a !important;
   box-shadow: 0 8px 24px rgba(15, 23, 42, 0.14) !important;
@@ -394,10 +397,5 @@ html, body {
 }
 
 .cockpit-sun-mode .hud-horizon-glow::after {
-  background: linear-gradient(
-    180deg,
-    rgba(226, 232, 240, 0.65) 0%,
-    rgba(226, 232, 240, 0) 24%,
-    rgba(226, 232, 240, 0) 100%
-  );
+  background: none;
 }

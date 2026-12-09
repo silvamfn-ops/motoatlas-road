@@ -1,4 +1,4 @@
-const CACHE_NAME = 'motoatlas-road-shell-v1.7.1';
+const CACHE_NAME = 'motoatlas-road-shell-v1.8.0';
 const TILES_CACHE_NAME = 'motoatlas-road-tiles-v1';
 const APP_SHELL = [
   './',
