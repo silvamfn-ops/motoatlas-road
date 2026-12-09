@@ -1,5 +1,5 @@
-const CACHE_NAME = 'motoatlas-road-shell-v1.0.0';
-const APP_SHELL = ['./', './index.html', './manifest.json', './icon.svg'];
+const CACHE_NAME = 'motoatlas-road-shell-v1.4.1';
+const APP_SHELL = ['./', './index.html', './manifest.json', './icon.svg', './apple-touch-icon.png', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

@@ -3,6 +3,12 @@ import L from 'leaflet';
 import ManeuverGlyph from './ManeuverGlyph';
 import { getSupabaseClient } from '../lib/supabase';
 import {
+  getSavedGeminiKey,
+  fetchLocalWeatherTelemetry,
+  fetchRoadSurfaceAndWorks,
+  buildSmartRoadAdvisory,
+} from '../utils/aiRoadCopilot';
+import {
   haversineMeters,
   formatManeuverDistance,
   formatRemainingKm,
@@ -65,6 +71,16 @@ export default function CockpitNavView({
   const lastBroadcastAtRef = useRef(0);
   const lastRerouteAtRef = useRef(0);
   const [rerouting, setRerouting] = useState(false);
+
+  // Copiloto IA (Clima, Temperatura, Vento & Estado da Via)
+  const [weatherData, setWeatherData] = useState(null);
+  const [roadSurfaceData, setRoadSurfaceData] = useState(null);
+  const [aiAdvisory, setAiAdvisory] = useState(null);
+  const [aiLoading, setAiLoading] = useState(false);
+  const [showAiDrawer, setShowAiDrawer] = useState(false);
+  const [aiQuestion, setAiQuestion] = useState('');
+  const lastAiCheckAtRef = useRef(0);
+  const lastSpokenAdvisoryRef = useRef('');
 
   const steps = routeData?.steps || [];
   const stopsProgress = routeData?.stopsProgress || [];
@@ -364,6 +380,59 @@ export default function CockpitNavView({
 
   const farthestRider =
     ridersWithDistance.length > 0 ? ridersWithDistance[ridersWithDistance.length - 1] : null;
+
+
+  // Atualização periódica de Clima, Temperatura, Vento e Estado da Via (a cada 8 minutos)
+  async function runCopilotEnvironmentScan(forceSpeak = false, customQuestion = '') {
+    if (!gpsPos || typeof gpsPos.lat !== 'number' || aiLoading) return;
+    setAiLoading(true);
+    try {
+      const [wRes, rRes] = await Promise.all([
+        fetchLocalWeatherTelemetry(gpsPos.lat, gpsPos.lon).catch(() => weatherData),
+        fetchRoadSurfaceAndWorks(gpsPos.lat, gpsPos.lon).catch(() => roadSurfaceData),
+      ]);
+      if (wRes) setWeatherData(wRes);
+      if (rRes) setRoadSurfaceData(rRes);
+
+      const adv = await buildSmartRoadAdvisory({
+        weather: wRes || weatherData,
+        roadInfo: rRes || roadSurfaceData,
+        currentSpeedKmh,
+        nextManeuverText: activeStep ? `${activeStep.shortAction} ${activeStep.roadName || ''}` : '',
+        customUserQuestion: customQuestion,
+        apiKey: getSavedGeminiKey(),
+      });
+      setAiAdvisory(adv);
+
+      // Fala no capacete se for pedido pelo piloto ou se surgiu um alerta novo de risco médio/alto
+      if (
+        voiceEnabled &&
+        adv?.summaryText &&
+        typeof window !== 'undefined' &&
+        'speechSynthesis' in window
+      ) {
+        const isImportantAlert = adv.riskLevel !== 'ok' && lastSpokenAdvisoryRef.current !== adv.summaryText;
+        if (forceSpeak || isImportantAlert) {
+          lastSpokenAdvisoryRef.current = adv.summaryText;
+          window.speechSynthesis.cancel();
+          const utter = new SpeechSynthesisUtterance(adv.summaryText);
+          utter.lang = 'pt-PT';
+          utter.rate = 1.02;
+          window.speechSynthesis.speak(utter);
+        }
+      }
+    } finally {
+      setAiLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    if (!gpsPos || typeof gpsPos.lat !== 'number') return;
+    const now = Date.now();
+    if (now - lastAiCheckAtRef.current < 480000) return; // 8 minutos
+    lastAiCheckAtRef.current = now;
+    runCopilotEnvironmentScan(false, '');
+  }, [gpsPos?.lat, gpsPos?.lon]);
 
   // Anúncio por Voz PT-PT
   useEffect(() => {
@@ -859,6 +928,62 @@ export default function CockpitNavView({
               </div>
             </div>
 
+
+            {/* Cartão Compacto Copiloto IA: Clima, Temperatura, Vento & Estado da Via */}
+            <div
+              className="w-full px-3 py-2 rounded-2xl flex items-center justify-between gap-2 text-xs shrink-0"
+              style={{
+                background:
+                  aiAdvisory?.riskLevel === 'danger'
+                    ? 'rgba(127, 29, 29, 0.45)'
+                    : aiAdvisory?.riskLevel === 'caution'
+                    ? 'rgba(120, 53, 15, 0.35)'
+                    : '#131e2c',
+                border:
+                  aiAdvisory?.riskLevel === 'danger'
+                    ? '1px solid #ef4444'
+                    : aiAdvisory?.riskLevel === 'caution'
+                    ? '1px solid #f59e0b'
+                    : '1px solid #223244',
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => setShowAiDrawer(true)}
+                className="min-w-0 flex-1 text-left"
+              >
+                <div className="flex items-center gap-1.5 font-extrabold text-white">
+                  <span>{weatherData?.weatherIcon || '🤖'}</span>
+                  <span>
+                    {weatherData?.tempC != null ? `${weatherData.tempC}°C` : 'Clima IA'}
+                  </span>
+                  {weatherData?.windKmh != null && (
+                    <span className="text-sky-300 font-bold">
+                      · 💨 {weatherData.windKmh} km/h
+                    </span>
+                  )}
+                  {roadSurfaceData?.roadWarnings?.length > 0 && (
+                    <span className="text-amber-300 font-bold">· ⚠️ Via</span>
+                  )}
+                </div>
+                <div className="text-[10.5px] text-slate-300 truncate mt-0.5">
+                  {aiLoading
+                    ? 'A analisar clima e estado da via...'
+                    : aiAdvisory?.summaryText || 'Toca para ver análise IA da zona'}
+                </div>
+              </button>
+
+              <button
+                type="button"
+                disabled={aiLoading}
+                onClick={() => runCopilotEnvironmentScan(true, '')}
+                className="px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold bg-indigo-600/85 text-white shrink-0 disabled:opacity-50"
+                title="Ouvir ponto de situação IA no capacete"
+              >
+                {aiLoading ? '⏳' : '🤖 Ouvir'}
+              </button>
+            </div>
+
             {/* Cartão Compacto do Pelotão */}
             <button
               type="button"
@@ -977,6 +1102,103 @@ export default function CockpitNavView({
           </div>
         </div>
       </div>
+
+      {/* Modal / Painel Detalhado do Copiloto IA (Clima, Vento, Estado da Via & Pergunta Livre) */}
+      {showAiDrawer && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-3 bg-black/75 backdrop-blur-sm">
+          <div
+            className="w-full max-w-md rounded-2xl p-4 space-y-3 shadow-2xl"
+            style={{ background: '#131e2c', border: '1.5px solid #2b3f57', color: '#f8fafc' }}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h3 className="text-base font-extrabold m-0 text-white">
+                  🤖 Copiloto IA · Clima &amp; Via
+                </h3>
+                <div className="text-[11px] text-slate-400">
+                  {aiAdvisory?.source === 'gemini'
+                    ? 'Síntese ativa via Gemini AI'
+                    : 'Análise meteorológica & OSM em tempo real'}
+                  {aiAdvisory?.updatedAt ? ` · ${aiAdvisory.updatedAt}` : ''}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAiDrawer(false)}
+                className="px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-800 text-slate-200"
+              >
+                Fechar
+              </button>
+            </div>
+
+            {/* Métricas rápidas */}
+            <div className="grid grid-cols-3 gap-2 text-center">
+              <div className="p-2.5 rounded-xl bg-slate-900/80 border border-slate-800">
+                <div className="text-[10px] uppercase text-slate-400 font-bold">Temperatura</div>
+                <div className="text-lg font-black text-white mt-0.5">
+                  {weatherData?.tempC != null ? `${weatherData.tempC}°C` : '--'}
+                </div>
+              </div>
+              <div className="p-2.5 rounded-xl bg-slate-900/80 border border-slate-800">
+                <div className="text-[10px] uppercase text-slate-400 font-bold">Vento / Rajadas</div>
+                <div className="text-sm font-black text-sky-300 mt-1">
+                  {weatherData?.windKmh != null
+                    ? `${weatherData.windKmh}/${weatherData.gustsKmh} km/h`
+                    : '--'}
+                </div>
+              </div>
+              <div className="p-2.5 rounded-xl bg-slate-900/80 border border-slate-800">
+                <div className="text-[10px] uppercase text-slate-400 font-bold">Chuva 1h</div>
+                <div className="text-lg font-black text-emerald-400 mt-0.5">
+                  {weatherData?.precipProbNext != null ? `${weatherData.precipProbNext}%` : '0%'}
+                </div>
+              </div>
+            </div>
+
+            {/* Resumo sintetizado */}
+            <div className="p-3 rounded-xl bg-slate-900/90 border border-slate-700 text-xs leading-relaxed text-slate-100">
+              {aiAdvisory?.summaryText || 'Toca em Atualizar para analisar a zona atual.'}
+            </div>
+
+            {/* Pergunta rápida ao Copiloto */}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!aiQuestion.trim()) return;
+                runCopilotEnvironmentScan(true, aiQuestion.trim());
+                setAiQuestion('');
+              }}
+              className="flex gap-2"
+            >
+              <input
+                type="text"
+                value={aiQuestion}
+                onChange={(e) => setAiQuestion(e.target.value)}
+                placeholder="Ex: Há risco de vento forte ou piso molhado?"
+                className="flex-1 px-3 py-2 rounded-xl text-xs bg-slate-900 text-white border border-slate-700 focus:outline-none"
+              />
+              <button
+                type="submit"
+                disabled={aiLoading || !aiQuestion.trim()}
+                className="px-3.5 py-2 rounded-xl text-xs font-extrabold bg-indigo-600 text-white disabled:opacity-50"
+              >
+                Perguntar
+              </button>
+            </form>
+
+            <div className="flex items-center justify-between gap-2 pt-1">
+              <button
+                type="button"
+                disabled={aiLoading}
+                onClick={() => runCopilotEnvironmentScan(true, '')}
+                className="flex-1 py-2.5 rounded-xl text-xs font-extrabold bg-emerald-600 text-white disabled:opacity-50"
+              >
+                {aiLoading ? '⏳ A atualizar...' : '🔄 Atualizar & Ouvir no Capacete'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

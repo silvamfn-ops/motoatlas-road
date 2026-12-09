@@ -17,8 +17,9 @@ import {
 import { buildTurnByTurnRouteFromWaypoints } from './utils/turnByTurnEngine';
 import CockpitNavView from './components/CockpitNavView';
 import FreeRideModal from './components/FreeRideModal';
+import { getSavedGeminiKey, saveGeminiKey, clearGeminiKey } from './utils/aiRoadCopilot';
 
-const APP_VERSION = '1.3.0';
+const APP_VERSION = '1.4.1';
 
 applyMagicLinkIfPresent();
 
@@ -77,6 +78,8 @@ export default function App() {
   const [activeNavStage, setActiveNavStage] = useState(null);
   const [activeNavRoute, setActiveNavRoute] = useState(null);
   const [showFreeRideModal, setShowFreeRideModal] = useState(false);
+  const [showAiConfig, setShowAiConfig] = useState(false);
+  const [geminiKeyInput, setGeminiKeyInput] = useState(() => getSavedGeminiKey());
 
   useEffect(() => {
     localStorage.setItem('ma_road_speed_margin', String(speedMarginKmh));
@@ -545,14 +548,67 @@ export default function App() {
               <option value={10}>+10 km/h</option>
             </select>
           </div>
-          <button
-            type="button"
-            onClick={() => setVoiceEnabled((v) => !v)}
-            className="df-input px-3 py-1.5 font-bold"
-          >
-            {voiceEnabled ? '🔊 Voz Ativa' : '🔇 Sem Voz'}
-          </button>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setShowAiConfig((v) => !v)}
+              className="df-input px-2.5 py-1.5 font-bold"
+              title="Configurar chave Gemini AI (opcional)"
+            >
+              🤖 {getSavedGeminiKey() ? 'IA Gemini ✓' : 'IA Clima'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setVoiceEnabled((v) => !v)}
+              className="df-input px-3 py-1.5 font-bold"
+            >
+              {voiceEnabled ? '🔊 Voz' : '🔇 Mudo'}
+            </button>
+          </div>
         </div>
+
+        {showAiConfig && (
+          <div className="df-card p-3.5 space-y-2 text-xs">
+            <div className="font-extrabold">
+              🤖 Copiloto IA · Chave Google Gemini (Opcional)
+            </div>
+            <p className="m-0" style={{ color: 'var(--muted)' }}>
+              O clima, temperatura, vento e estado da via funcionam automaticamente sem chave. Se inserires uma chave gratuita do Google AI Studio, os avisos passam a ser sintetizados por IA e podes fazer perguntas em viagem.
+            </p>
+            <div className="flex gap-2">
+              <input
+                type="password"
+                value={geminiKeyInput}
+                onChange={(e) => setGeminiKeyInput(e.target.value)}
+                placeholder="AIzaSy..."
+                className="df-input flex-1 px-3 py-2 text-xs"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  saveGeminiKey(geminiKeyInput);
+                  setShowAiConfig(false);
+                }}
+                className="px-3 py-2 rounded-xl font-extrabold text-white"
+                style={{ background: '#059669' }}
+              >
+                Guardar
+              </button>
+              {getSavedGeminiKey() && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    clearGeminiKey();
+                    setGeminiKeyInput('');
+                  }}
+                  className="px-2.5 py-2 rounded-xl font-bold bg-red-600/80 text-white"
+                >
+                  Limpar
+                </button>
+              )}
+            </div>
+          </div>
+        )}
 
         {stages.length === 0 ? (
           <div className="df-card p-6 text-center space-y-2">
