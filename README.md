@@ -1,4 +1,4 @@
-# MotoAtlas Road (v1.0.0)
+# MotoAtlas Road (v1.1.0)
 
 Copiloto minimalista **Turn-by-Turn** desenhado para montagem no guiador (otimizado para o ecrã do **iPhone 7 Plus**) e integrado com o **MotoAtlas Studio** e **Supabase**.
 
@@ -16,3 +16,9 @@ Copiloto minimalista **Turn-by-Turn** desenhado para montagem no guiador (otimiz
   - Cartão da próxima paragem com km restantes e ETA.
   - Barra visual de percentagem concluída da etapa, km restantes e hora prevista de chegada (ETA) ao destino final.
   - *Screen Wake Lock* para impedir o bloqueio automático do ecrã durante a condução.
+
+## Pelotão em Tempo Real (v1.1.0)
+
+- Utiliza **Supabase Realtime Presence** sobre o canal da viagem (`motoatlas-pelotao-<trip_id>`), sem necessidade de tabelas extra na base de dados.
+- Cada mota publica automaticamente a sua posição GPS, velocidade e identificação (nome/alcunha e modelo/matrícula configurados na Comitiva) com botão rápido para pausar ou retomar a partilha (`📡 Visível` / `🙈 Oculto`).
+- Na vista **🗺️ Mapa**, todas as motas do grupo aparecem em simultâneo com o botão **🎯 Grupo** para enquadrar todo o pelotão e o traçado da etapa.

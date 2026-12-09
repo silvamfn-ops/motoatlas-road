@@ -17,7 +17,7 @@ import {
 import { buildTurnByTurnRouteFromWaypoints } from './utils/turnByTurnEngine';
 import CockpitNavView from './components/CockpitNavView';
 
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.1.0';
 
 applyMagicLinkIfPresent();
 
@@ -66,12 +66,12 @@ export default function App() {
 
   const [stages, setStages] = useState([]);
   const [waypointsByStage, setWaypointsByStage] = useState({});
+  const [travelers, setTravelers] = useState([]);
   const [voiceEnabled, setVoiceEnabled] = useState(true);
   const [speedMarginKmh, setSpeedMarginKmh] = useState(() =>
     Number(localStorage.getItem('ma_road_speed_margin') || 3)
   );
 
-  // Estado da navegação ativa
   const [startingStageId, setStartingStageId] = useState(null);
   const [activeNavStage, setActiveNavStage] = useState(null);
   const [activeNavRoute, setActiveNavRoute] = useState(null);
@@ -120,6 +120,7 @@ export default function App() {
     if (cached) {
       setStages(cached.stages || []);
       setWaypointsByStage(cached.waypointsByStage || {});
+      setTravelers(cached.travelers || []);
     }
     if (session && supabase && isOnline) {
       syncTripFromSupabase(selectedTripId);
@@ -177,13 +178,13 @@ export default function App() {
     if (!supabase || !tripId) return;
     setSyncing(true);
     try {
-      const { data: loadedStages } = await supabase
-        .from('stages')
-        .select('*')
-        .eq('trip_id', tripId)
-        .order('day_number', { ascending: true });
+      const [stagesRes, travRes] = await Promise.all([
+        supabase.from('stages').select('*').eq('trip_id', tripId).order('day_number', { ascending: true }),
+        supabase.from('trip_travelers').select('*').eq('trip_id', tripId).order('created_at', { ascending: true }),
+      ]);
 
-      const stagesList = loadedStages || [];
+      const stagesList = stagesRes.data || [];
+      const travelersList = travRes.data || [];
       const stageIds = stagesList.map((s) => s.id);
       const wpMap = {};
 
@@ -200,9 +201,14 @@ export default function App() {
         });
       }
 
-      saveTripBundleOffline(tripId, { stages: stagesList, waypointsByStage: wpMap });
+      saveTripBundleOffline(tripId, {
+        stages: stagesList,
+        waypointsByStage: wpMap,
+        travelers: travelersList,
+      });
       setStages(stagesList);
       setWaypointsByStage(wpMap);
+      setTravelers(travelersList);
     } finally {
       setSyncing(false);
     }
@@ -257,10 +263,28 @@ export default function App() {
     setConfig(getSupabaseConfig());
   }
 
-  // Modo Cockpit Turn-by-Turn em ecrã inteiro quando uma etapa está em curso
+  // Perfil do piloto atual para identificação no Pelotão em tempo real
+  const userEmailLower = (session?.user?.email || '').toLowerCase().trim();
+  const matchedTraveler = travelers.find(
+    (t) => (t.email || '').toLowerCase().trim() === userEmailLower
+  );
+  const currentUserProfile = {
+    id: session?.user?.id || userEmailLower || 'rider',
+    email: session?.user?.email || '',
+    displayName:
+      matchedTraveler?.nickname ||
+      matchedTraveler?.full_name ||
+      (session?.user?.email ? session.user.email.split('@')[0] : 'Piloto'),
+    bikeLabel: [matchedTraveler?.bike_model, matchedTraveler?.bike_plate]
+      .filter(Boolean)
+      .join(' · '),
+  };
+
   if (activeNavStage && activeNavRoute) {
     return (
       <CockpitNavView
+        tripId={selectedTripId}
+        currentUserProfile={currentUserProfile}
         stage={activeNavStage}
         routeData={activeNavRoute}
         voiceEnabled={voiceEnabled}
@@ -331,7 +355,7 @@ export default function App() {
               <div>
                 <h1 className="text-lg font-extrabold m-0">MotoAtlas Road</h1>
                 <p className="text-xs m-0" style={{ color: 'var(--muted)' }}>
-                  Cockpit Turn-by-Turn na Mota
+                  Cockpit Turn-by-Turn &amp; Pelotão GPS
                 </p>
               </div>
             </div>
@@ -395,7 +419,6 @@ export default function App() {
 
   return (
     <div className="min-h-screen flex flex-col pb-8">
-      {/* Cabeçalho Cockpit */}
       <header className="df2-header px-4 py-3.5 sticky top-0 z-30">
         <div className="max-w-lg mx-auto space-y-2.5">
           <div className="flex items-center justify-between gap-2">
@@ -418,7 +441,8 @@ export default function App() {
                   </span>
                 </div>
                 <div className="text-[11px] text-slate-300">
-                  Navegação Turn-by-Turn · iPhone Cockpit
+                  {currentUserProfile.displayName}
+                  {currentUserProfile.bikeLabel ? ` · ${currentUserProfile.bikeLabel}` : ''}
                 </div>
               </div>
             </div>
@@ -459,9 +483,7 @@ export default function App() {
         </div>
       </header>
 
-      {/* Lista de Etapas Prontas a Iniciar */}
       <main className="flex-1 px-4 pt-4 max-w-lg mx-auto w-full space-y-3.5">
-        {/* Preferência rápida de margem de excesso de velocidade & voz */}
         <div className="df-card p-3.5 flex items-center justify-between gap-2 text-xs">
           <div className="flex items-center gap-2">
             <span className="font-bold" style={{ color: 'var(--muted)' }}>

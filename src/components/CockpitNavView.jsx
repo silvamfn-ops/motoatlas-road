@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import L from 'leaflet';
 import ManeuverGlyph from './ManeuverGlyph';
+import { getSupabaseClient } from '../lib/supabase';
 import {
   haversineMeters,
   formatManeuverDistance,
@@ -9,7 +10,25 @@ import {
   fetchLocalRoadSpeedLimit,
 } from '../utils/turnByTurnEngine';
 
+const RIDER_COLORS = [
+  '#2563eb', // Azul
+  '#d97706', // Âmbar / Dourado
+  '#9333ea', // Roxo
+  '#e11d48', // Carmim
+  '#0891b2', // Ciano
+  '#65a30d', // Lima
+];
+
+function getInitials(name = '') {
+  const parts = String(name).trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'MT';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+}
+
 export default function CockpitNavView({
+  tripId,
+  currentUserProfile,
   stage,
   routeData,
   onExitNavigation,
@@ -17,6 +36,7 @@ export default function CockpitNavView({
   onToggleVoice,
   speedMarginKmh = 3,
 }) {
+  const supabase = getSupabaseClient();
   const [viewMode, setViewMode] = useState('cockpit'); // 'cockpit' | 'map'
   const [gpsPos, setGpsPos] = useState(null);
   const [gpsError, setGpsError] = useState('');
@@ -27,16 +47,28 @@ export default function CockpitNavView({
   const [roadSpeedLimit, setRoadSpeedLimit] = useState(null);
   const [currentStepIdx, setCurrentStepIdx] = useState(0);
 
+  // Pelotão / Grupo em Tempo Real (Supabase Realtime Presence)
+  const [shareGroupLive, setShareGroupLive] = useState(true);
+  const [groupRiders, setGroupRiders] = useState([]);
+  const [realtimeStatus, setRealtimeStatus] = useState('connecting'); // 'connecting' | 'connected' | 'offline'
+
   const lastSpokenStepIdRef = useRef('');
   const wakeLockRef = useRef(null);
   const mapElRef = useRef(null);
   const mapInstRef = useRef(null);
   const motoMarkerRef = useRef(null);
+  const groupLayerRef = useRef(null);
+  const channelRef = useRef(null);
+  const lastBroadcastAtRef = useRef(0);
 
   const steps = routeData?.steps || [];
   const stopsProgress = routeData?.stopsProgress || [];
   const totalDist = routeData?.totalDistanceMeters || 0;
   const totalDur = routeData?.totalDurationSeconds || 0;
+
+  const myKey = currentUserProfile?.id || currentUserProfile?.email || 'local-rider';
+  const myDisplayName = currentUserProfile?.displayName || 'Piloto';
+  const myBikeLabel = currentUserProfile?.bikeLabel || '';
 
   // Manter ecrã do iPhone 7 Plus sempre ligado durante a condução
   useEffect(() => {
@@ -47,7 +79,7 @@ export default function CockpitNavView({
           wakeLockRef.current = await navigator.wakeLock.request('screen');
         }
       } catch {
-        // iOS mais antigo ignora silenciosamente
+        // Ignora se o navegador não permitir
       }
     }
     requestWakeLock();
@@ -72,7 +104,6 @@ export default function CockpitNavView({
         setGpsError('');
         const lat = pos.coords.latitude;
         const lon = pos.coords.longitude;
-        // pos.coords.speed vem em m/s; converte para km/h
         const rawSpeedMs = pos.coords.speed;
         const kmh =
           typeof rawSpeedMs === 'number' && !isNaN(rawSpeedMs) && rawSpeedMs >= 0
@@ -100,7 +131,7 @@ export default function CockpitNavView({
     return () => navigator.geolocation.clearWatch(watchId);
   }, [simMode]);
 
-  // Modo Demonstração / Simulador (permite testar curvas e alertas sem sair de casa)
+  // Modo Simulador (permite testar curvas e partilha de grupo em casa)
   useEffect(() => {
     if (!simMode || steps.length === 0) return;
     const st = steps[Math.min(simStepIndex, steps.length - 1)];
@@ -109,6 +140,96 @@ export default function CockpitNavView({
       setCurrentSpeedKmh(st.fallbackSpeedLimit === 120 ? 118 : 64);
     }
   }, [simMode, simStepIndex, steps]);
+
+  // Subscrição ao Canal Supabase Realtime Presence do Pelotão da Viagem
+  useEffect(() => {
+    if (!supabase || !tripId) {
+      setRealtimeStatus('offline');
+      return;
+    }
+
+    const channelName = `motoatlas-pelotao-${tripId}`;
+    const channel = supabase.channel(channelName, {
+      config: {
+        presence: {
+          key: myKey,
+        },
+      },
+    });
+
+    channel
+      .on('presence', { event: 'sync' }, () => {
+        const state = channel.presenceState();
+        const others = [];
+        Object.entries(state).forEach(([presenceKey, metas]) => {
+          if (presenceKey === myKey) return;
+          const latest = Array.isArray(metas) && metas.length > 0 ? metas[metas.length - 1] : null;
+          if (
+            latest &&
+            latest.sharing !== false &&
+            typeof latest.lat === 'number' &&
+            typeof latest.lon === 'number'
+          ) {
+            others.push({
+              key: presenceKey,
+              displayName: latest.displayName || 'Companheiro',
+              bikeLabel: latest.bikeLabel || '',
+              lat: latest.lat,
+              lon: latest.lon,
+              speedKmh: latest.speedKmh ?? 0,
+              stageDay: latest.stageDay || null,
+              updatedAt: latest.updatedAt || new Date().toISOString(),
+            });
+          }
+        });
+        setGroupRiders(others);
+      })
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED') {
+          setRealtimeStatus('connected');
+        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+          setRealtimeStatus('offline');
+        }
+      });
+
+    channelRef.current = channel;
+
+    return () => {
+      channel.untrack().catch(() => {});
+      supabase.removeChannel(channel);
+      channelRef.current = null;
+    };
+  }, [supabase, tripId, myKey]);
+
+  // Publica a posição atual da mota no canal do pelotão (a cada ~6s ou quando ativa/desativa)
+  useEffect(() => {
+    const channel = channelRef.current;
+    if (!channel || realtimeStatus !== 'connected') return;
+
+    if (!shareGroupLive) {
+      channel.untrack().catch(() => {});
+      return;
+    }
+
+    if (!gpsPos || typeof gpsPos.lat !== 'number') return;
+
+    const now = Date.now();
+    if (now - lastBroadcastAtRef.current < 5500) return;
+    lastBroadcastAtRef.current = now;
+
+    channel
+      .track({
+        sharing: true,
+        displayName: myDisplayName,
+        bikeLabel: myBikeLabel,
+        lat: gpsPos.lat,
+        lon: gpsPos.lon,
+        speedKmh: currentSpeedKmh,
+        stageDay: stage?.day_number || null,
+        updatedAt: new Date().toISOString(),
+      })
+      .catch(() => {});
+  }, [gpsPos?.lat, gpsPos?.lon, currentSpeedKmh, shareGroupLive, realtimeStatus, myDisplayName, myBikeLabel, stage?.day_number]);
 
   // Determina qual o passo Turn-by-Turn ativo com base na posição GPS
   useEffect(() => {
@@ -119,7 +240,6 @@ export default function CockpitNavView({
       return;
     }
 
-    // Procura a manobra mais próxima à frente (a partir do índice atual - 1)
     let bestIdx = currentStepIdx;
     let bestDist = Infinity;
     const startSearch = Math.max(0, currentStepIdx - 1);
@@ -133,7 +253,6 @@ export default function CockpitNavView({
       }
     }
 
-    // Se já passámos muito perto (< 28m) do ponto da manobra atual, avança para a próxima curva
     if (bestDist < 28 && bestIdx + 1 < steps.length) {
       setCurrentStepIdx(bestIdx + 1);
     } else {
@@ -141,7 +260,7 @@ export default function CockpitNavView({
     }
   }, [gpsPos, steps, simMode, simStepIndex]);
 
-  // Consulta o limite de velocidade da estrada atual (OpenStreetMap Overpass + fallback do troço)
+  // Consulta o limite de velocidade da estrada atual
   useEffect(() => {
     if (!gpsPos) return;
     let cancelled = false;
@@ -158,13 +277,11 @@ export default function CockpitNavView({
   const activeStep = steps[currentStepIdx] || steps[0] || null;
   const nextStep = steps[currentStepIdx + 1] || null;
 
-  // Distância exata até à próxima curva / rotunda
   const distToManeuverMeters =
     gpsPos && activeStep
       ? Math.max(0, Math.round(haversineMeters(gpsPos.lat, gpsPos.lon, activeStep.lat, activeStep.lon)))
       : activeStep?.distance || 0;
 
-  // Cálculo de progresso total da etapa, km restantes e ETA final
   const coveredMeters = activeStep
     ? Math.max(0, Math.min(totalDist, activeStep.cumulativeDistEnd - distToManeuverMeters))
     : 0;
@@ -178,7 +295,6 @@ export default function CockpitNavView({
     liveOrRouteSpeedMs > 0 ? Math.round(remainingTotalMeters / liveOrRouteSpeedMs) : 0;
   const etaFinalStr = formatEtaTime(remainingTotalSeconds);
 
-  // Próxima paragem real (não apenas via-point oculto, ou o destino final)
   const nextRealStop =
     stopsProgress.find(
       (st, idx) => idx > 0 && !st.is_via_point && st.cumulativeDistMeters > coveredMeters + 80
@@ -194,9 +310,23 @@ export default function CockpitNavView({
     liveOrRouteSpeedMs > 0 ? Math.round(distToNextStopMeters / liveOrRouteSpeedMs) : 0;
   const etaNextStopStr = formatEtaTime(secsToNextStop);
 
-  // Limite de velocidade efetivo e verificação de excesso
   const effectiveSpeedLimit = roadSpeedLimit || activeStep?.fallbackSpeedLimit || 50;
   const isOverSpeedLimit = currentSpeedKmh > effectiveSpeedLimit + speedMarginKmh;
+
+  // Distância aos companheiros de pelotão
+  const ridersWithDistance = groupRiders
+    .map((r, idx) => ({
+      ...r,
+      color: RIDER_COLORS[idx % RIDER_COLORS.length],
+      distanceMeters:
+        gpsPos && typeof gpsPos.lat === 'number'
+          ? Math.round(haversineMeters(gpsPos.lat, gpsPos.lon, r.lat, r.lon))
+          : null,
+    }))
+    .sort((a, b) => (a.distanceMeters ?? 0) - (b.distanceMeters ?? 0));
+
+  const farthestRider =
+    ridersWithDistance.length > 0 ? ridersWithDistance[ridersWithDistance.length - 1] : null;
 
   // Anúncio por Voz PT-PT quando entra numa nova manobra
   useEffect(() => {
@@ -217,7 +347,7 @@ export default function CockpitNavView({
     window.speechSynthesis.speak(utter);
   }, [activeStep?.id, voiceEnabled]);
 
-  // Inicialização do Mini-Mapa Leaflet quando o piloto alterna para 'map'
+  // Inicialização do Mapa Leaflet (Traçado + Paragens + Minha Mota + Grupo em Tempo Real)
   useEffect(() => {
     if (viewMode !== 'map' || !mapElRef.current) return;
 
@@ -257,13 +387,19 @@ export default function CockpitNavView({
         .bindPopup(`<b>${st.name}</b>`);
     });
 
+    const groupLayer = L.layerGroup().addTo(map);
+    groupLayerRef.current = groupLayer;
+
     const motoIcon = L.divIcon({
       className: '',
-      html: `<div style="width:26px;height:26px;border-radius:999px;background:#10b981;border:3px solid #fff;box-shadow:0 0 0 6px rgba(16,185,129,0.3);"></div>`,
-      iconSize: [26, 26],
-      iconAnchor: [13, 13],
+      html: `<div style="width:30px;height:30px;border-radius:999px;background:#10b981;color:#fff;border:3px solid #fff;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:900;box-shadow:0 0 0 6px rgba(16,185,129,0.3);">EU</div>`,
+      iconSize: [30, 30],
+      iconAnchor: [15, 15],
     });
-    motoMarkerRef.current = L.marker(initialCenter, { icon: motoIcon }).addTo(map);
+    motoMarkerRef.current = L.marker(initialCenter, { icon: motoIcon, zIndexOffset: 500 })
+      .addTo(map)
+      .bindPopup(`<b>🏍️ ${myDisplayName} (Tu)</b>`);
+
     mapInstRef.current = map;
 
     return () => {
@@ -271,15 +407,65 @@ export default function CockpitNavView({
         mapInstRef.current.remove();
         mapInstRef.current = null;
       }
+      groupLayerRef.current = null;
     };
   }, [viewMode]);
 
+  // Atualiza marcador da própria mota no mapa
   useEffect(() => {
     if (viewMode === 'map' && mapInstRef.current && motoMarkerRef.current && gpsPos) {
       motoMarkerRef.current.setLatLng([gpsPos.lat, gpsPos.lon]);
-      mapInstRef.current.panTo([gpsPos.lat, gpsPos.lon], { animate: true });
     }
   }, [gpsPos, viewMode]);
+
+  // Atualiza marcadores das outras motas do pelotão no mapa em tempo real
+  useEffect(() => {
+    if (viewMode !== 'map' || !groupLayerRef.current) return;
+    const layer = groupLayerRef.current;
+    layer.clearLayers();
+
+    ridersWithDistance.forEach((rider) => {
+      const initials = getInitials(rider.displayName);
+      const distLabel =
+        rider.distanceMeters != null ? formatRemainingKm(rider.distanceMeters) : '';
+      const riderIcon = L.divIcon({
+        className: '',
+        html: `<div style="display:flex;flex-direction:column;align-items:center;">
+          <div style="width:32px;height:32px;border-radius:999px;background:${rider.color};color:#fff;border:2.5px solid #fff;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:900;box-shadow:0 3px 10px rgba(0,0,0,0.45);">${initials}</div>
+          <div style="margin-top:2px;background:rgba(9,18,29,0.88);color:#fff;padding:1px 5px;border-radius:6px;font-size:9.5px;font-weight:800;white-space:nowrap;border:1px solid rgba(255,255,255,0.2);">${rider.displayName.split(' ')[0]} · ${rider.speedKmh}km/h</div>
+        </div>`,
+        iconSize: [76, 48],
+        iconAnchor: [38, 16],
+      });
+
+      L.marker([rider.lat, rider.lon], { icon: riderIcon, zIndexOffset: 400 })
+        .addTo(layer)
+        .bindPopup(
+          `<div style="font-size:12px;">
+            <b>🏍️ ${rider.displayName}</b>
+            ${rider.bikeLabel ? `<br/><span style="color:#475569;">${rider.bikeLabel}</span>` : ''}
+            <br/>Velocidade: <b>${rider.speedKmh} km/h</b>
+            ${distLabel ? `<br/>Distância a ti: <b>${distLabel}</b>` : ''}
+          </div>`
+        );
+    });
+  }, [ridersWithDistance, viewMode]);
+
+  function handleFitAllPeloton() {
+    if (!mapInstRef.current) return;
+    const pts = [];
+    if (gpsPos && typeof gpsPos.lat === 'number') {
+      pts.push([gpsPos.lat, gpsPos.lon]);
+    }
+    ridersWithDistance.forEach((r) => {
+      pts.push([r.lat, r.lon]);
+    });
+    if (pts.length >= 2) {
+      mapInstRef.current.fitBounds(L.latLngBounds(pts), { padding: [55, 55], maxZoom: 16 });
+    } else if (pts.length === 1) {
+      mapInstRef.current.setView(pts[0], 15, { animate: true });
+    }
+  }
 
   return (
     <div
@@ -306,14 +492,19 @@ export default function CockpitNavView({
                 className="px-2.5 py-1.5 rounded-lg text-xs font-bold bg-white/10 text-white border border-white/15"
                 title="Voz Turn-by-Turn"
               >
-                {voiceEnabled ? '🔊 Voz' : '🔇 Mudo'}
+                {voiceEnabled ? '🔊' : '🔇'}
               </button>
               <button
                 type="button"
                 onClick={() => setViewMode(viewMode === 'cockpit' ? 'map' : 'cockpit')}
-                className="px-2.5 py-1.5 rounded-lg text-xs font-bold bg-white/10 text-white border border-white/15"
+                className="px-2.5 py-1.5 rounded-lg text-xs font-bold bg-white/10 text-white border border-white/15 flex items-center gap-1"
               >
-                {viewMode === 'cockpit' ? '🗺️ Mapa' : '🧭 Cockpit'}
+                <span>{viewMode === 'cockpit' ? '🗺️ Mapa' : '🧭 Cockpit'}</span>
+                {ridersWithDistance.length > 0 && (
+                  <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-emerald-500 text-slate-950 font-black">
+                    +{ridersWithDistance.length}
+                  </span>
+                )}
               </button>
               <button
                 type="button"
@@ -391,11 +582,68 @@ export default function CockpitNavView({
         </div>
       </div>
 
-      {/* 2. ÁREA CENTRAL: VELOCÍMETRO + SINAL DE LIMITE (ou Mini-Mapa Leaflet) */}
+      {/* 2. ÁREA CENTRAL: VELOCÍMETRO + SINAL DE LIMITE (ou Mapa do Pelotão em Tempo Real) */}
       <div className="flex-1 flex flex-col justify-center px-4 py-2 max-w-lg mx-auto w-full min-h-0">
         {viewMode === 'map' ? (
           <div className="relative flex-1 w-full rounded-2xl overflow-hidden border border-slate-700">
             <div ref={mapElRef} className="w-full h-full" />
+
+            {/* Barra Superior Flutuante: Estado do Pelotão & Partilha GPS */}
+            <div
+              className="absolute top-2.5 left-2.5 right-2.5 z-[400] px-3 py-2 rounded-2xl flex items-center justify-between gap-2 shadow-lg"
+              style={{ background: 'rgba(13,21,32,0.92)', border: '1px solid rgba(255,255,255,0.16)' }}
+            >
+              <div className="min-w-0">
+                <div className="text-[11px] font-extrabold text-amber-300 flex items-center gap-1.5">
+                  <span>🏍️ Pelotão ({ridersWithDistance.length + 1} motas)</span>
+                  <span
+                    className="inline-block w-2 h-2 rounded-full"
+                    style={{
+                      background: realtimeStatus === 'connected' ? '#10b981' : '#f59e0b',
+                    }}
+                  />
+                </div>
+                <div className="text-[10.5px] text-slate-300 truncate">
+                  {ridersWithDistance.length === 0
+                    ? 'A aguardar outras motas da viagem...'
+                    : ridersWithDistance
+                        .map(
+                          (r) =>
+                            `${r.displayName.split(' ')[0]} (${
+                              r.distanceMeters != null ? formatRemainingKm(r.distanceMeters) : '--'
+                            })`
+                        )
+                        .join(' · ')}
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                {ridersWithDistance.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleFitAllPeloton}
+                    className="px-2.5 py-1.5 rounded-xl text-[11px] font-bold bg-sky-700 text-white"
+                    title="Enquadrar todas as motas no mapa"
+                  >
+                    🎯 Grupo
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setShareGroupLive((v) => !v)}
+                  className="px-2.5 py-1.5 rounded-xl text-[11px] font-bold"
+                  style={
+                    shareGroupLive
+                      ? { background: '#059669', color: '#fff' }
+                      : { background: '#334155', color: '#cbd5e1' }
+                  }
+                  title="Ativar ou pausar partilha da minha posição"
+                >
+                  {shareGroupLive ? '📡 Visível' : '🙈 Oculto'}
+                </button>
+              </div>
+            </div>
+
             {/* Velocímetro flutuante compacto sobre o mapa */}
             <div
               className={`absolute bottom-3 left-3 z-[400] px-3 py-2 rounded-2xl flex items-center gap-3 shadow-lg ${
@@ -466,7 +714,27 @@ export default function CockpitNavView({
               </div>
             </div>
 
-            {/* Controlo rápido de Simulação (útil para testar curvas em casa) */}
+            {/* Indicador compacto de Pelotão no Cockpit (abre mapa do grupo com 1 toque) */}
+            <button
+              type="button"
+              onClick={() => setViewMode('map')}
+              className="w-full px-3.5 py-2 rounded-2xl flex items-center justify-between text-xs transition"
+              style={{ background: '#131e2c', border: '1px solid #223244' }}
+            >
+              <span className="font-bold text-slate-200">
+                🏍️ Pelotão:{' '}
+                {ridersWithDistance.length === 0
+                  ? shareGroupLive
+                    ? 'A partilhar tua posição (aguarda grupo)'
+                    : 'Partilha GPS pausada'
+                  : `${ridersWithDistance.length} mota(s) ativa(s) · mais distante a ${formatRemainingKm(
+                      farthestRider?.distanceMeters || 0
+                    )}`}
+              </span>
+              <span className="font-bold text-sky-400 shrink-0">Ver Mapa →</span>
+            </button>
+
+            {/* Controlo rápido de Simulação */}
             <div className="flex items-center gap-2">
               <button
                 type="button"
@@ -515,7 +783,6 @@ export default function CockpitNavView({
         }}
       >
         <div className="max-w-lg mx-auto space-y-2.5">
-          {/* Próxima Paragem */}
           {nextRealStop && (
             <div
               className="px-3 py-2 rounded-xl flex items-center justify-between gap-2"
@@ -538,7 +805,6 @@ export default function CockpitNavView({
             </div>
           )}
 
-          {/* Barra de Percentagem da Etapa & Hora Prevista de Chegada */}
           <div className="space-y-1.5">
             <div className="flex items-center justify-between text-xs">
               <span className="font-extrabold text-emerald-400">
