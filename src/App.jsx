@@ -20,7 +20,7 @@ import FreeRideModal from './components/FreeRideModal';
 import { getSavedGeminiKey, saveGeminiKey, clearGeminiKey } from './utils/aiRoadCopilot';
 import { prefetchCorridorTiles } from './utils/mapTilePrefetcher';
 
-const APP_VERSION = '1.7.0';
+const APP_VERSION = '1.7.1';
 
 applyMagicLinkIfPresent();
 
