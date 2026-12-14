@@ -1,7 +1,7 @@
 {
   "name": "motoatlas-road",
   "private": true,
-  "version": "2.0.0",
+  "version": "2.14.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -10,18 +10,16 @@
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.45.0",
-    "lucide-react": "^0.460.0",
-    "maplibre-gl": "^4.7.1",
-    "pmtiles": "^3.2.0",
+    "leaflet": "^1.9.4",
+    "lucide-react": "^0.454.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
   },
   "devDependencies": {
-    "@vitejs/plugin-react": "^4.3.4",
+    "@vitejs/plugin-react": "^4.3.1",
     "autoprefixer": "^10.4.20",
-    "postcss": "^8.4.49",
-    "tailwindcss": "^3.4.15",
-    "typescript": "^5.6.2",
-    "vite": "^5.4.11"
+    "postcss": "^8.4.47",
+    "tailwindcss": "^3.4.14",
+    "vite": "^5.4.10"
   }
 }

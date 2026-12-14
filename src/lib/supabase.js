@@ -7,6 +7,16 @@ export function applyMagicLinkIfPresent() {
   try {
     const params = new URLSearchParams(window.location.search);
     const setupToken = params.get('setup');
+    const tripParam = params.get('trip');
+    const emailParam = params.get('email');
+
+    if (tripParam) {
+      localStorage.setItem('ma_road_selected_trip', tripParam.trim());
+    }
+    if (emailParam) {
+      localStorage.setItem('ma_road_prefill_email', emailParam.trim().toLowerCase());
+    }
+
     if (setupToken) {
       const decoded = JSON.parse(atob(setupToken));
       if (decoded.url && decoded.key) {
@@ -16,6 +26,9 @@ export function applyMagicLinkIfPresent() {
         window.history.replaceState({}, document.title, cleanUrl);
         return true;
       }
+    } else if (tripParam || emailParam) {
+      const cleanUrl = window.location.origin + window.location.pathname;
+      window.history.replaceState({}, document.title, cleanUrl);
     }
   } catch (e) {
     console.warn('Token de setup invalido ignorado.');
@@ -26,7 +39,6 @@ export function applyMagicLinkIfPresent() {
 export function getSupabaseConfig() {
   const envUrl = (import.meta.env.VITE_SUPABASE_URL || '').trim();
   const envKey = (import.meta.env.VITE_SUPABASE_ANON_KEY || '').trim();
-
   const localUrl = (localStorage.getItem('ma_supa_url') || '').trim();
   const localKey = (localStorage.getItem('ma_supa_key') || '').trim();
 

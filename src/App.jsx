@@ -1,646 +1,469 @@
 import React, { useState, useEffect } from 'react';
 import {
-  applyMagicLinkIfPresent,
+  getSupabaseClient,
   getSupabaseConfig,
   saveSupabaseConfig,
   clearSupabaseConfig,
-  getSupabaseClient,
+  applyMagicLinkIfPresent,
 } from './lib/supabase';
-import {
-  saveCachedTripsList,
-  loadCachedTripsList,
-  saveTripBundleOffline,
-  loadTripBundleOffline,
-  saveStageNavRoute,
-  loadStageNavRoute,
-} from './utils/offlineStore';
-import { buildTurnByTurnRouteFromWaypoints, fetchSpeedCamerasAlongRoute } from './utils/turnByTurnEngine';
-import CockpitNavView from './components/CockpitNavView';
-import SettingsPage from './components/SettingsPage';
-import maplibregl from 'maplibre-gl';
-import {
-  inicializarProtocoloPMTiles,
-  obterRegioesOfflineGuardadas,
-} from './utils/offlineVectorMapService';
+import RoadCockpit from './components/RoadCockpit';
 
-const APP_VERSION = '2.1.0';
+const APP_VERSION = '2.14.0';
 
 applyMagicLinkIfPresent();
 
-function MotoAtlasRoadLogo({ size = 34 }) {
+function MotoAtlasRoadLogo({ size = 38 }) {
   return (
-    <img
-      src="./icon-squircle-512.png"
-      alt="MotoAtlas Road"
+    <svg
+      viewBox="0 0 64 64"
       width={size}
       height={size}
-      style={{ width: size, height: size }}
-      className="block rounded-[22%] object-cover shadow-sm"
-    />
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      aria-hidden="true"
+      className="shrink-0"
+    >
+      <rect x="2" y="2" width="60" height="60" rx="14" fill="#12263D" stroke="#d6ba82" strokeWidth="2.2" />
+      <path d="M14 46V18h7l11 17 11-17h7v28h-6V29L32 46 20 29v17h-6z" fill="#e8eef5" />
+      <circle cx="50" cy="44" r="4.5" fill="#10b981" />
+    </svg>
   );
 }
 
 export default function App() {
   const [config, setConfig] = useState(() => getSupabaseConfig());
-  const [setupUrl, setSetupUrl] = useState(config.url || '');
-  const [setupKey, setSetupKey] = useState(config.key || '');
+  const [urlInput, setUrlInput] = useState(() => getSupabaseConfig().url);
+  const [keyInput, setKeyInput] = useState(() => getSupabaseConfig().key);
+  const supabase = getSupabaseClient();
 
   const [session, setSession] = useState(null);
-  const [authLoading, setAuthLoading] = useState(true);
-  const [email, setEmail] = useState('');
+  const [loadingAuth, setLoadingAuth] = useState(Boolean(supabase));
+  const [authMode, setAuthMode] = useState('login');
+  const [email, setEmail] = useState(() => localStorage.getItem('ma_road_prefill_email') || '');
   const [password, setPassword] = useState('');
-  const [authError, setAuthError] = useState('');
-  const [authBusy, setAuthBusy] = useState(false);
+  const [authSubmitting, setAuthSubmitting] = useState(false);
+  const [authFeedback, setAuthFeedback] = useState(null);
 
-  const [isOnline, setIsOnline] = useState(() =>
-    typeof navigator !== 'undefined' ? navigator.onLine : true
-  );
-  const [syncing, setSyncing] = useState(false);
-
-  const [trips, setTrips] = useState(() => loadCachedTripsList());
-  const [selectedTripId, setSelectedTripId] = useState(
-    () => localStorage.getItem('ma_road_selected_trip') || ''
-  );
-
+  const [themeMode, setThemeMode] = useState(() => localStorage.getItem('ma_road_theme') || 'dark');
+  const [trips, setTrips] = useState([]);
+  const [selectedTripId, setSelectedTripId] = useState(() => localStorage.getItem('ma_road_selected_trip') || '');
   const [stages, setStages] = useState([]);
-  const [waypointsByStage, setWaypointsByStage] = useState({});
-  const [travelers, setTravelers] = useState([]);
-  const [voiceEnabled, setVoiceEnabled] = useState(true);
-  const [speedMarginKmh, setSpeedMarginKmh] = useState(() =>
-    Number(localStorage.getItem('ma_road_speed_margin') || 3)
-  );
-  const [groupNavEnabled, setGroupNavEnabled] = useState(() => {
-    const saved = localStorage.getItem('ma_road_group_nav_enabled');
-    return saved === null ? true : saved === 'true';
-  });
+  const [loadingData, setLoadingData] = useState(false);
+  const [toastMsg, setToastMsg] = useState('');
 
-  const [activeScreen, setActiveScreen] = useState('stages'); // 'stages' | 'settings'
-  const [startingStageId, setStartingStageId] = useState(null);
-  const [activeNavStage, setActiveNavStage] = useState(null);
-  const [activeNavRoute, setActiveNavRoute] = useState(null);
-  const [offlineRegionsCount, setOfflineRegionsCount] = useState(
-    () => obterRegioesOfflineGuardadas().length
-  );
+  function showToast(text) {
+    setToastMsg(text);
+    setTimeout(() => setToastMsg(''), 3200);
+  }
 
   useEffect(() => {
-    inicializarProtocoloPMTiles(maplibregl).then((lista) => {
-      setOfflineRegionsCount(lista.length);
-    });
-  }, []);
+    localStorage.setItem('ma_road_theme', themeMode);
+    const root = document.documentElement;
+    const metaTheme = document.getElementById('metaThemeColor');
+    root.setAttribute('data-theme', themeMode);
+    if (metaTheme) {
+      metaTheme.setAttribute('content', themeMode === 'dark' ? '#0d1520' : '#ffffff');
+    }
+  }, [themeMode]);
 
-  useEffect(() => {
-    localStorage.setItem('ma_road_speed_margin', String(speedMarginKmh));
-  }, [speedMarginKmh]);
-
-  useEffect(() => {
-    localStorage.setItem('ma_road_group_nav_enabled', String(groupNavEnabled));
-  }, [groupNavEnabled]);
-
-  useEffect(() => {
-    const onOnline = () => setIsOnline(true);
-    const onOffline = () => setIsOnline(false);
-    window.addEventListener('online', onOnline);
-    window.addEventListener('offline', onOffline);
-    return () => {
-      window.removeEventListener('online', onOnline);
-      window.removeEventListener('offline', onOffline);
-    };
-  }, []);
-
-  const supabase = getSupabaseClient();
+  function toggleTheme() {
+    const next = themeMode === 'dark' ? 'light' : 'dark';
+    setThemeMode(next);
+    showToast(next === 'dark' ? 'Modo Noturno (Cockpit)' : 'Modo Claro (Dia)');
+  }
 
   useEffect(() => {
     if (!supabase) {
-      setAuthLoading(false);
+      setLoadingAuth(false);
       return;
     }
-    supabase.auth.getSession().then(({ data }) => {
-      setSession(data?.session || null);
-      setAuthLoading(false);
+    supabase.auth.getSession().then(({ data: { session: current } }) => {
+      setSession(current);
+      setLoadingAuth(false);
     });
-    const { data: sub } = supabase.auth.onAuthStateChange((_event, sess) => {
-      setSession(sess);
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, newSession) => {
+      setSession(newSession);
     });
-    return () => sub?.subscription?.unsubscribe();
+    return () => subscription.unsubscribe();
   }, [config.url, config.key]);
 
   useEffect(() => {
-    if (!session || !supabase) return;
-    loadTripsForUser();
-  }, [session, isOnline]);
+    if (session && supabase) {
+      loadTrips();
+    }
+  }, [session, config.url, config.key]);
 
   useEffect(() => {
-    if (!selectedTripId) return;
-    localStorage.setItem('ma_road_selected_trip', selectedTripId);
-    const cached = loadTripBundleOffline(selectedTripId);
-    if (cached) {
-      setStages(cached.stages || []);
-      setWaypointsByStage(cached.waypointsByStage || {});
-      setTravelers(cached.travelers || []);
+    if (selectedTripId) {
+      localStorage.setItem('ma_road_selected_trip', selectedTripId);
+      if (session && supabase) {
+        loadStages(selectedTripId);
+      }
     }
-    if (session && supabase && isOnline) {
-      syncTripFromSupabase(selectedTripId);
+  }, [selectedTripId, session]);
+
+  async function loadTrips() {
+    if (!supabase) return;
+    const { data, error } = await supabase
+      .from('trips')
+      .select('*')
+      .order('created_at', { ascending: false });
+
+    if (error) {
+      console.error('Erro ao carregar viagens:', error);
+      return;
     }
-  }, [selectedTripId, session, isOnline]);
-
-  async function loadTripsForUser() {
-    if (!isOnline || !supabase) return;
-    try {
-      const userEmail = (session?.user?.email || '').toLowerCase().trim();
-      const userId = session?.user?.id;
-
-      const { data: ownedTrips } = await supabase
-        .from('trips')
-        .select('*')
-        .eq('user_id', userId)
-        .order('start_date', { ascending: true });
-
-      let invitedTripIds = [];
-      if (userEmail) {
-        const { data: travRows } = await supabase
-          .from('trip_travelers')
-          .select('trip_id, road_access')
-          .ilike('email', userEmail)
-          .eq('road_access', true);
-        invitedTripIds = (travRows || []).map((r) => r.trip_id).filter(Boolean);
+    if (data) {
+      setTrips(data);
+      if (data.length > 0 && (!selectedTripId || !data.some((t) => t.id === selectedTripId))) {
+        setSelectedTripId(data[0].id);
+      } else if (data.length === 0) {
+        setSelectedTripId('');
       }
-
-      let invitedTrips = [];
-      if (invitedTripIds.length > 0) {
-        const { data: invData } = await supabase
-          .from('trips')
-          .select('*')
-          .in('id', invitedTripIds)
-          .order('start_date', { ascending: true });
-        invitedTrips = invData || [];
-      }
-
-      const map = new Map();
-      [...(ownedTrips || []), ...invitedTrips].forEach((t) => map.set(t.id, t));
-      const finalTrips = Array.from(map.values());
-
-      setTrips(finalTrips);
-      saveCachedTripsList(finalTrips);
-
-      if (finalTrips.length > 0 && (!selectedTripId || !finalTrips.some((t) => t.id === selectedTripId))) {
-        setSelectedTripId(finalTrips[0].id);
-      }
-    } catch (e) {
-      console.warn('Falha ao carregar viagens:', e);
     }
   }
 
-  async function syncTripFromSupabase(tripId) {
+  async function loadStages(tripId) {
     if (!supabase || !tripId) return;
-    setSyncing(true);
+    setLoadingData(true);
     try {
-      const [stagesRes, travRes] = await Promise.all([
-        supabase.from('stages').select('*').eq('trip_id', tripId).order('day_number', { ascending: true }),
-        supabase.from('trip_travelers').select('*').eq('trip_id', tripId).order('created_at', { ascending: true }),
-      ]);
-
-      const stagesList = stagesRes.data || [];
-      const travelersList = travRes.data || [];
-      const stageIds = stagesList.map((s) => s.id);
-      const wpMap = {};
-
-      if (stageIds.length > 0) {
-        const { data: wpsData } = await supabase
-          .from('route_waypoints')
-          .select('*')
-          .in('stage_id', stageIds)
-          .order('km_from_start', { ascending: true });
-
-        (wpsData || []).forEach((w) => {
-          if (!wpMap[w.stage_id]) wpMap[w.stage_id] = [];
-          wpMap[w.stage_id].push(w);
-        });
-      }
-
-      saveTripBundleOffline(tripId, {
-        stages: stagesList,
-        waypointsByStage: wpMap,
-        travelers: travelersList,
-      });
-      setStages(stagesList);
-      setWaypointsByStage(wpMap);
-      setTravelers(travelersList);
+      const { data, error } = await supabase
+        .from('stages')
+        .select('*')
+        .eq('trip_id', tripId)
+        .order('day_number', { ascending: true });
+      if (error) throw error;
+      setStages(data || []);
+    } catch (err) {
+      console.error('Erro ao carregar etapas:', err);
+      setStages([]);
     } finally {
-      setSyncing(false);
+      setLoadingData(false);
     }
   }
 
-  async function handleStartStage(stage) {
-    const wps = waypointsByStage[stage.id] || [];
-    setStartingStageId(stage.id);
-    try {
-      let routeObj = null;
-      if (isOnline) {
-        routeObj = await buildTurnByTurnRouteFromWaypoints(wps, stage);
-        const speedCameras = await fetchSpeedCamerasAlongRoute(routeObj.polyline || []);
-        routeObj = { ...routeObj, speedCameras };
-        saveStageNavRoute(stage.id, routeObj);
-      } else {
-        routeObj = loadStageNavRoute(stage.id);
-        if (!routeObj) {
-          throw new Error('Sem ligação à internet e esta etapa ainda não foi descarregada previamente.');
-        }
-      }
-
-      setActiveNavStage(stage);
-      setActiveNavRoute(routeObj);
-    } catch (err) {
-      alert('Erro ao iniciar navegação: ' + err.message);
-    } finally {
-      setStartingStageId(null);
+  function handleSaveApiConfig(e) {
+    e.preventDefault();
+    if (!urlInput.trim().startsWith('http')) {
+      return alert('O URL do Supabase tem de começar por https://');
     }
+    saveSupabaseConfig(urlInput, keyInput);
+    setConfig(getSupabaseConfig());
+  }
+
+  function handleResetApiConfig() {
+    clearSupabaseConfig();
+    setUrlInput('');
+    setKeyInput('');
+    setConfig(getSupabaseConfig());
+    setSession(null);
   }
 
   async function handleLogin(e) {
     e.preventDefault();
-    if (!supabase) return;
-    setAuthBusy(true);
-    setAuthError('');
+    setAuthSubmitting(true);
+    setAuthFeedback(null);
     try {
-      const { error } = await supabase.auth.signInWithPassword({
-        email: email.trim(),
-        password,
-      });
-      if (error) throw error;
+      const cleanEmail = email.trim().toLowerCase();
+      if (authMode === 'login') {
+        const { error } = await supabase.auth.signInWithPassword({
+          email: cleanEmail,
+          password,
+        });
+        if (error) throw error;
+      } else if (authMode === 'signup') {
+        const { data, error } = await supabase.auth.signUp({
+          email: cleanEmail,
+          password,
+        });
+        if (error) throw error;
+        if (!data?.session) {
+          setAuthFeedback({
+            type: 'success',
+            text: 'Conta ativada! Verifica o teu email se for pedida confirmação.',
+          });
+          setAuthMode('login');
+        }
+      }
     } catch (err) {
-      setAuthError(err.message || 'Falha ao iniciar sessão.');
+      setAuthFeedback({
+        type: 'error',
+        text: err.message === 'Invalid login credentials' ? 'Email ou palavra-passe incorretos.' : err.message,
+      });
     } finally {
-      setAuthBusy(false);
+      setAuthSubmitting(false);
     }
   }
 
-  function handleSaveConfigSubmit(e) {
-    e.preventDefault();
-    if (!setupUrl.trim() || !setupKey.trim()) return;
-    saveSupabaseConfig(setupUrl, setupKey);
-    setConfig(getSupabaseConfig());
-  }
-
-  // Perfil do piloto atual para identificação no Pelotão em tempo real
-  const userEmailLower = (session?.user?.email || '').toLowerCase().trim();
-  const matchedTraveler = travelers.find(
-    (t) => (t.email || '').toLowerCase().trim() === userEmailLower
-  );
-  const currentUserProfile = {
-    id: session?.user?.id || userEmailLower || 'rider',
-    email: session?.user?.email || '',
-    displayName:
-      matchedTraveler?.nickname ||
-      matchedTraveler?.full_name ||
-      (session?.user?.email ? session.user.email.split('@')[0] : 'Piloto'),
-    bikeLabel: [matchedTraveler?.bike_model, matchedTraveler?.bike_plate]
-      .filter(Boolean)
-      .join(' · '),
-  };
-
-  if (activeNavStage && activeNavRoute) {
+  if (!supabase) {
     return (
-      <CockpitNavView
-        tripId={selectedTripId}
-        isOnline={isOnline}
-        groupNavEnabled={groupNavEnabled}
-        currentUserProfile={currentUserProfile}
-        stage={activeNavStage}
-        stageWaypoints={waypointsByStage[activeNavStage.id] || []}
-        routeData={activeNavRoute}
-        onUpdateRouteData={(newRoute) => setActiveNavRoute(newRoute)}
-        voiceEnabled={voiceEnabled}
-        onToggleVoice={() => setVoiceEnabled((v) => !v)}
-        speedMarginKmh={speedMarginKmh}
-        onExitNavigation={() => {
-          setActiveNavStage(null);
-          setActiveNavRoute(null);
-        }}
-      />
-    );
-  }
-
-  if (!config.url || !config.key) {
-    return (
-      <div className="app-dvh-screen flex items-center justify-center p-4 sm:p-5 safe-x safe-y">
-        <form onSubmit={handleSaveConfigSubmit} className="df-card p-6 w-full max-w-md space-y-4">
+      <div className="min-h-screen flex items-center justify-center p-5">
+        <form onSubmit={handleSaveApiConfig} className="df-card p-6 w-full max-w-md space-y-4">
           <div className="flex items-center gap-3">
             <MotoAtlasRoadLogo size={42} />
             <div>
-              <h1 className="text-lg font-extrabold m-0">MotoAtlas Road</h1>
+              <h1 className="text-xl font-extrabold tracking-tight m-0">
+                MotoAtlas<span style={{ color: '#10b981' }}>Road</span>
+              </h1>
               <p className="text-xs m-0" style={{ color: 'var(--muted)' }}>
-                Ligação ao projeto Supabase da viagem
+                Cockpit de Navegação & Etapas
               </p>
             </div>
           </div>
-          <input
-            required
-            placeholder="https://xxxxx.supabase.co"
-            value={setupUrl}
-            onChange={(e) => setSetupUrl(e.target.value)}
-            className="df-input w-full px-3.5 py-2.5 text-sm"
-          />
-          <input
-            required
-            placeholder="Supabase Anon Public Key"
-            value={setupKey}
-            onChange={(e) => setSetupKey(e.target.value)}
-            className="df-input w-full px-3.5 py-2.5 text-sm"
-          />
+          <p className="text-xs leading-relaxed" style={{ color: 'var(--muted)' }}>
+            Abre o Link de Convite enviado pelo organizador ou introduz o URL e a chave pública do projeto Supabase.
+          </p>
+          <div>
+            <label className="block text-xs font-semibold mb-1">Supabase Project URL</label>
+            <input
+              type="url"
+              required
+              placeholder="https://xxxxxx.supabase.co"
+              value={urlInput}
+              onChange={(e) => setUrlInput(e.target.value)}
+              className="df-input w-full px-3.5 py-2.5 text-sm font-mono"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold mb-1">Supabase Anon Public Key</label>
+            <input
+              type="text"
+              required
+              placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6..."
+              value={keyInput}
+              onChange={(e) => setKeyInput(e.target.value)}
+              className="df-input w-full px-3.5 py-2.5 text-sm font-mono"
+            />
+          </div>
           <button
             type="submit"
-            className="w-full py-3 rounded-xl text-sm font-bold text-white shadow"
+            className="w-full py-2.5 rounded-xl text-sm font-bold text-white shadow"
             style={{ background: 'linear-gradient(135deg, #1E466E, #2B5B84)' }}
           >
-            Guardar Ligação
+            Ligar ao MotoAtlas
           </button>
         </form>
       </div>
     );
   }
 
-  if (authLoading) {
+  if (loadingAuth) {
     return (
-      <div className="app-dvh-screen flex items-center justify-center p-4 text-sm font-semibold">
-        ⏳ A iniciar MotoAtlas Road...
+      <div className="min-h-screen flex flex-col items-center justify-center gap-3">
+        <MotoAtlasRoadLogo size={54} />
+        <p className="text-xs" style={{ color: 'var(--muted)' }}>
+          A ligar ao cockpit...
+        </p>
       </div>
     );
   }
 
   if (!session) {
     return (
-      <div className="app-dvh-screen flex items-center justify-center p-4 sm:p-5 safe-x safe-y">
+      <div className="min-h-screen flex items-center justify-center p-5">
         <form onSubmit={handleLogin} className="df-card p-6 w-full max-w-md space-y-4">
-          <div className="flex items-center justify-between">
+          <div className="flex justify-between items-center">
             <div className="flex items-center gap-3">
-              <MotoAtlasRoadLogo size={42} />
+              <MotoAtlasRoadLogo size={40} />
               <div>
-                <h1 className="text-lg font-extrabold m-0">MotoAtlas Road</h1>
+                <h1 className="text-xl font-extrabold tracking-tight m-0">
+                  MotoAtlas<span style={{ color: '#10b981' }}>Road</span>
+                </h1>
                 <p className="text-xs m-0" style={{ color: 'var(--muted)' }}>
-                  Cockpit Turn-by-Turn &amp; Pelotão GPS
+                  Acesso do Piloto & Comitiva
                 </p>
               </div>
             </div>
-            <span className="df2-version-badge">v{APP_VERSION}</span>
-          </div>
-
-          {authError && (
-            <div
-              className="p-3 rounded-xl text-xs font-semibold"
-              style={{ background: 'rgba(229,115,115,0.15)', color: 'var(--red)' }}
-            >
-              {authError}
-            </div>
-          )}
-
-          <input
-            type="email"
-            required
-            placeholder="E-mail do piloto"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            className="df-input w-full px-3.5 py-3 text-sm"
-          />
-          <input
-            type="password"
-            required
-            placeholder="Palavra-passe"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            className="df-input w-full px-3.5 py-3 text-sm"
-          />
-
-          <button
-            type="submit"
-            disabled={authBusy}
-            className="w-full py-3 rounded-xl text-sm font-bold text-white shadow"
-            style={{ background: 'linear-gradient(135deg, #1E466E, #2B5B84)' }}
-          >
-            {authBusy ? '⏳ A entrar...' : 'Entrar no Cockpit'}
-          </button>
-
-          {!config.isFromEnv && (
-            <div className="text-center pt-1">
+            {!config.isFromEnv && (
               <button
                 type="button"
-                onClick={() => {
-                  clearSupabaseConfig();
-                  setConfig(getSupabaseConfig());
-                }}
+                onClick={handleResetApiConfig}
                 className="text-xs underline"
                 style={{ color: 'var(--muted)' }}
               >
-                Alterar servidor Supabase
+                API
               </button>
+            )}
+          </div>
+
+          <div
+            className="grid grid-cols-2 p-1 rounded-xl border text-xs font-bold"
+            style={{ background: 'var(--surface-2)', borderColor: 'var(--line)' }}
+          >
+            <button
+              type="button"
+              onClick={() => {
+                setAuthMode('login');
+                setAuthFeedback(null);
+              }}
+              className={`py-1.5 rounded-lg transition ${authMode === 'login' ? 'text-white' : ''}`}
+              style={authMode === 'login' ? { background: 'var(--accent)' } : { color: 'var(--muted)' }}
+            >
+              Entrar
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setAuthMode('signup');
+                setAuthFeedback(null);
+              }}
+              className={`py-1.5 rounded-lg transition ${authMode === 'signup' ? 'text-white' : ''}`}
+              style={authMode === 'signup' ? { background: 'var(--accent)' } : { color: 'var(--muted)' }}
+            >
+              Primeiro Acesso
+            </button>
+          </div>
+
+          {authFeedback && (
+            <div
+              className="p-3 rounded-xl text-xs font-medium border"
+              style={
+                authFeedback.type === 'success'
+                  ? { background: 'rgba(16,185,129,0.12)', borderColor: 'var(--good)', color: 'var(--good)' }
+                  : { background: 'rgba(239,68,68,0.12)', borderColor: 'var(--red)', color: 'var(--red)' }
+              }
+            >
+              {authFeedback.text}
             </div>
           )}
+
+          <div>
+            <label className="block text-xs font-semibold mb-1">Email</label>
+            <input
+              type="email"
+              required
+              autoComplete="email"
+              placeholder="piloto@email.com"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              className="df-input w-full px-3.5 py-2.5 text-sm"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold mb-1">Palavra-passe</label>
+            <input
+              type="password"
+              required
+              minLength={6}
+              placeholder="••••••••"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              className="df-input w-full px-3.5 py-2.5 text-sm"
+            />
+          </div>
+
+          <button
+            type="submit"
+            disabled={authSubmitting}
+            className="w-full py-2.5 rounded-xl text-sm font-bold text-white shadow disabled:opacity-50"
+            style={{ background: 'linear-gradient(135deg, #1E466E, #2B5B84)' }}
+          >
+            {authSubmitting
+              ? 'A entrar...'
+              : authMode === 'login'
+              ? 'Abrir MotoAtlas Road'
+              : 'Criar Conta'}
+          </button>
         </form>
       </div>
     );
   }
 
-  if (activeScreen === 'settings') {
-    return (
-      <SettingsPage
-        onBack={() => setActiveScreen('stages')}
-        groupNavEnabled={groupNavEnabled}
-        onToggleGroupNav={setGroupNavEnabled}
-        speedMarginKmh={speedMarginKmh}
-        onChangeSpeedMargin={setSpeedMarginKmh}
-        voiceEnabled={voiceEnabled}
-        onToggleVoice={() => setVoiceEnabled((v) => !v)}
-        onRegionsUpdated={(lista) => setOfflineRegionsCount(lista.length)}
-      />
-    );
-  }
+  const selectedTrip = trips.find((t) => t.id === selectedTripId) || null;
+  const totalKm = Math.round(
+    stages.reduce((acc, s) => acc + (Number(s.estimated_distance_km) || 0), 0) * 10
+  ) / 10;
 
   return (
-    <div className="app-dvh-screen flex flex-col pb-8 safe-bottom">
-      <header className="df2-header px-4 py-3.5 sticky top-0 z-30">
-        <div className="max-w-lg sm:max-w-xl landscape:max-w-5xl mx-auto space-y-2.5 safe-x">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5">
-              <div className="df2-brandmark">
-                <MotoAtlasRoadLogo size={32} />
-              </div>
-              <div>
-                <div className="flex items-center gap-1.5">
-                  <span className="font-extrabold text-sm text-white">MotoAtlas Road</span>
-                  <span
-                    className="px-2 py-0.5 rounded-full text-[10px] font-bold"
-                    style={
-                      isOnline
-                        ? { background: 'rgba(102,187,154,0.2)', color: '#86efac' }
-                        : { background: 'rgba(230,162,60,0.25)', color: '#fde68a' }
-                    }
-                  >
-                    {isOnline ? '● Online' : '● Offline'}
-                  </span>
-                </div>
-                <div className="text-[11px] text-slate-300">
-                  {currentUserProfile.displayName}
-                  {currentUserProfile.bikeLabel ? ` · ${currentUserProfile.bikeLabel}` : ''}
-                </div>
-              </div>
+    <div className="min-h-screen flex flex-col pb-8">
+      <header className="df2-header sticky top-0 z-30">
+        <div className="max-w-7xl mx-auto px-4 sm:px-5 py-3 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="df2-brandmark">
+              <MotoAtlasRoadLogo size={36} />
             </div>
-
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                disabled={!isOnline || syncing || !selectedTripId}
-                onClick={() => syncTripFromSupabase(selectedTripId)}
-                className="df2-header-btn px-2.5 py-1.5 rounded-xl text-xs font-bold disabled:opacity-45"
-                title="Sincronizar etapas"
-              >
-                {syncing ? '⏳' : '🔄'}
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveScreen('settings')}
-                className="df2-header-btn px-2.5 py-1.5 rounded-xl text-xs font-extrabold flex items-center gap-1"
-                title="Configurações da aplicação"
-              >
-                <span>⚙️</span>
-                <span className="hidden sm:inline">Configurações</span>
-                {offlineRegionsCount > 0 && (
-                  <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-emerald-500 text-slate-950 font-black">
-                    {offlineRegionsCount}
-                  </span>
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={() => supabase?.auth.signOut()}
-                className="df2-header-btn px-2.5 py-1.5 rounded-xl text-xs font-bold"
-              >
-                Sair
-              </button>
+            <div className="min-w-0">
+              <h1 className="text-base sm:text-lg font-extrabold tracking-tight leading-none text-white truncate">
+                MotoAtlas<span style={{ color: '#10b981' }}>Road</span>
+              </h1>
+              <p className="text-[11px] truncate mt-1 m-0" style={{ color: '#d6e2ee' }}>
+                {selectedTrip ? `${selectedTrip.title} · ${stages.length} etapas (${totalKm} km)` : 'Cockpit de Estrada'}
+              </p>
             </div>
           </div>
 
-          {trips.length > 0 && (
-            <select
-              value={selectedTripId}
-              onChange={(e) => setSelectedTripId(e.target.value)}
-              className="w-full px-3 py-2 rounded-xl text-xs font-bold bg-white/10 text-white border border-white/20 focus:outline-none"
+          <div className="flex items-center gap-2 shrink-0">
+            {trips.length > 0 && (
+              <select
+                value={selectedTripId}
+                onChange={(e) => setSelectedTripId(e.target.value)}
+                aria-label="Selecionar viagem"
+                className="px-2.5 h-8 rounded-xl text-xs font-bold bg-white/10 text-white border border-white/20 max-w-[160px] sm:max-w-[230px]"
+              >
+                {trips.map((t) => (
+                  <option key={t.id} value={t.id} className="text-slate-900">
+                    {t.title}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            <button
+              type="button"
+              onClick={toggleTheme}
+              className="df2-header-btn w-8 h-8 flex items-center justify-center text-sm"
+              title="Alternar tema Escuro / Claro"
             >
-              {trips.map((t) => (
-                <option key={t.id} value={t.id} className="text-slate-900">
-                  🏍️ {t.title}
-                </option>
-              ))}
-            </select>
-          )}
+              {themeMode === 'dark' ? '🌙' : '☀️'}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => supabase.auth.signOut()}
+              className="df2-header-btn px-2.5 h-8 flex items-center gap-1 text-xs font-semibold"
+              title={`Terminar sessão (${session.user.email})`}
+            >
+              <span>Sair</span>
+            </button>
+          </div>
         </div>
       </header>
 
-      <main className="flex-1 px-4 pt-4 max-w-lg sm:max-w-xl landscape:max-w-5xl mx-auto w-full space-y-3.5 safe-x">
-        {/* Resumo compacto do estado ativo com acesso direto às Configurações */}
-        <button
-          type="button"
-          onClick={() => setActiveScreen('settings')}
-          className="df-card w-full p-3 flex items-center justify-between gap-2 text-xs text-left transition active:scale-[0.99]"
-        >
-          <div className="flex flex-wrap items-center gap-2">
-            <span
-              className="px-2 py-0.5 rounded-lg font-extrabold"
-              style={
-                groupNavEnabled
-                  ? { background: 'rgba(16,185,129,0.2)', color: '#6ee7b7' }
-                  : { background: 'rgba(148,163,184,0.2)', color: '#cbd5e1' }
-              }
-            >
-              {groupNavEnabled ? '🏍️ Grupo Ativo' : '👤 Modo Individual'}
-            </span>
-            <span
-              className="px-2 py-0.5 rounded-lg font-extrabold"
-              style={
-                offlineRegionsCount > 0
-                  ? { background: 'rgba(2,132,199,0.2)', color: '#7dd3fc' }
-                  : { background: 'rgba(148,163,184,0.15)', color: 'var(--muted)' }
-              }
-            >
-              📦 {offlineRegionsCount} {offlineRegionsCount === 1 ? 'mapa local' : 'mapas locais'}
-            </span>
-            <span style={{ color: 'var(--muted)' }}>
-              · +{speedMarginKmh} km/h · {voiceEnabled ? '🔊' : '🔇'}
-            </span>
+      <main className="max-w-7xl w-full mx-auto px-4 sm:px-5 pt-4 flex-1">
+        {loadingData ? (
+          <div className="df-card p-10 text-center text-xs" style={{ color: 'var(--muted)' }}>
+            A sincronizar etapas e imagens de capa...
           </div>
-          <span className="font-extrabold text-sky-400 shrink-0">⚙️ Configurar →</span>
-        </button>
-
-        {stages.length === 0 ? (
-          <div className="df-card p-6 text-center space-y-2">
-            <div className="text-2xl">🏍️</div>
-            <h2 className="text-base font-bold m-0">Sem etapas disponíveis</h2>
+        ) : !selectedTrip ? (
+          <div className="df-card p-10 text-center space-y-2">
+            <p className="text-sm font-semibold m-0">Nenhuma viagem disponível</p>
             <p className="text-xs m-0" style={{ color: 'var(--muted)' }}>
-              Cria etapas no MotoAtlas Studio ou confirma que o teu e-mail tem acesso ao <b>Road</b> na Comitiva.
+              Cria uma viagem no MotoAtlas Studio ou pede ao organizador o link de convite.
             </p>
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
-            {stages.map((st) => {
-              const wps = waypointsByStage[st.id] || [];
-              const realStopsCount = wps.filter((w) => !w.is_via_point).length;
-              const isStarting = startingStageId === st.id;
-
-              return (
-                <div key={st.id} className="df-card p-4 space-y-3">
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <div
-                        className="flex items-center gap-2 text-[11px] font-extrabold uppercase tracking-wider"
-                        style={{ color: 'var(--gold)' }}
-                      >
-                        <span>Dia {st.day_number}</span>
-                        {st.stage_date && (
-                          <span>
-                            ·{' '}
-                            {new Date(`${st.stage_date}T00:00:00`).toLocaleDateString('pt-PT', {
-                              day: '2-digit',
-                              month: 'short',
-                            })}
-                          </span>
-                        )}
-                      </div>
-                      <h3 className="text-base font-bold m-0 mt-0.5">{st.title}</h3>
-                      <div className="text-xs mt-1" style={{ color: 'var(--accent-bright)' }}>
-                        {st.origin_name} → {st.destination_name}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div
-                    className="flex items-center justify-between text-xs px-3 py-2 rounded-xl"
-                    style={{ background: 'var(--surface-2)' }}
-                  >
-                    <span>
-                      🛣️ <b>{st.estimated_distance_km || 0} km</b>
-                    </span>
-                    <span>
-                      📍 <b>{realStopsCount}</b> paragens
-                    </span>
-                    <span>
-                      ⏱️ ~{Math.floor((st.estimated_duration_minutes || 0) / 60)}h
-                      {String((st.estimated_duration_minutes || 0) % 60).padStart(2, '0')}m
-                    </span>
-                  </div>
-
-                  <button
-                    type="button"
-                    disabled={isStarting || wps.length < 2}
-                    onClick={() => handleStartStage(st)}
-                    className="w-full py-3.5 rounded-2xl text-sm font-black text-white shadow-lg flex items-center justify-center gap-2 transition active:scale-[0.99] disabled:opacity-50"
-                    style={{ background: 'linear-gradient(135deg, #059669, #047857)' }}
-                  >
-                    {isStarting ? '⏳ A calcular...' : '🧭 Iniciar Etapa'}
-                  </button>
-                </div>
-              );
-            })}
-          </div>
+          <RoadCockpit
+            trip={selectedTrip}
+            stages={stages}
+            onRefresh={() => {
+              loadStages(selectedTrip.id);
+              showToast('Etapas sincronizadas com o Studio!');
+            }}
+          />
         )}
       </main>
+
+      {toastMsg && (
+        <div
+          role="status"
+          className="df2-toast fixed bottom-5 left-1/2 -translate-x-1/2 z-50 px-4 py-2 text-xs font-semibold"
+        >
+          {toastMsg}
+        </div>
+      )}
     </div>
   );
 }
