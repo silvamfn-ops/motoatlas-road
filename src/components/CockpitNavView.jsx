@@ -130,6 +130,7 @@ function RadialSpeedArc({ speedKmh = 0, limitKmh = 50, isOver = false, isSunMode
 export default function CockpitNavView({
   tripId,
   isOnline = true,
+  groupNavEnabled = true,
   currentUserProfile,
   stage,
   stageWaypoints = [],
@@ -145,6 +146,7 @@ export default function CockpitNavView({
   const [fullscreenZone, setFullscreenZone] = useState('none'); // 'none' | 'tbt' | 'map'
   const [wazeFollowMode, setWazeFollowMode] = useState(true); // true = Waze Heading-Up 2.5D + look-ahead; false = North-Up 2D overview
   const [mapPerspectiveMode, setMapPerspectiveMode] = useState(() => localStorage.getItem('ma_road_map_perspective') || 'bird_view'); // 'bird_view' | 'carta_militar'
+  const [showMapControlsDrawer, setShowMapControlsDrawer] = useState(false);
   const groupMarkersRef = useRef([]);
   const activePmtilesFileRef = useRef(null);
   const [cockpitTheme, setCockpitTheme] = useState(() => localStorage.getItem('ma_road_cockpit_theme') || 'hud'); // 'hud' | 'sun'
@@ -335,10 +337,11 @@ export default function CockpitNavView({
     }
   }, [simMode, simStepIndex, steps]);
 
-  // Subscrição ao Canal Supabase Realtime Presence do Pelotão
+  // Subscrição ao Canal Supabase Realtime Presence do Pelotão (apenas se Navegação em Grupo ativa)
   useEffect(() => {
-    if (!supabase || !tripId) {
+    if (!groupNavEnabled || !supabase || !tripId) {
       setRealtimeStatus('offline');
+      setGroupRiders([]);
       return;
     }
 
@@ -414,14 +417,14 @@ export default function CockpitNavView({
       supabase.removeChannel(channel);
       channelRef.current = null;
     };
-  }, [supabase, tripId, myKey]);
+  }, [groupNavEnabled, supabase, tripId, myKey]);
 
   // Publica a posição atual da mota no canal do pelotão
   useEffect(() => {
     const channel = channelRef.current;
     if (!channel || realtimeStatus !== 'connected') return;
 
-    if (!shareGroupLive) {
+    if (!groupNavEnabled || !shareGroupLive) {
       channel.untrack().catch(() => {});
       return;
     }
@@ -444,7 +447,7 @@ export default function CockpitNavView({
         updatedAt: new Date().toISOString(),
       })
       .catch(() => {});
-  }, [gpsPos?.lat, gpsPos?.lon, currentSpeedKmh, shareGroupLive, realtimeStatus, myDisplayName, myBikeLabel, stage?.day_number]);
+  }, [gpsPos?.lat, gpsPos?.lon, currentSpeedKmh, groupNavEnabled, shareGroupLive, realtimeStatus, myDisplayName, myBikeLabel, stage?.day_number]);
 
   // Determina qual o passo Turn-by-Turn ativo com base na posição GPS
   useEffect(() => {
@@ -1026,6 +1029,8 @@ export default function CockpitNavView({
     groupMarkersRef.current.forEach((m) => m.remove());
     groupMarkersRef.current = [];
 
+    if (!groupNavEnabled) return;
+
     ridersWithDistance.forEach((rider) => {
       const initials = getInitials(rider.displayName);
       const distLabel =
@@ -1064,7 +1069,7 @@ export default function CockpitNavView({
 
       groupMarkersRef.current.push(marker);
     });
-  }, [ridersWithDistance, viewMode]);
+  }, [ridersWithDistance, viewMode, groupNavEnabled]);
 
   async function handleSendSosBroadcast(reasonCode, reasonLabel) {
     setShowSosModal(false);
@@ -1390,13 +1395,15 @@ export default function CockpitNavView({
                       {rerouting ? '⏳' : '🚧 Desvio'}
                     </button>
                   )}
-                  <button
-                    type="button"
-                    onClick={() => setShowSosModal(true)}
-                    className="px-2.5 py-1.5 rounded-lg text-xs font-black bg-red-600 text-white shadow"
-                  >
-                    🆘 SOS
-                  </button>
+                  {groupNavEnabled && (
+                    <button
+                      type="button"
+                      onClick={() => setShowSosModal(true)}
+                      className="px-2.5 py-1.5 rounded-lg text-xs font-black bg-red-600 text-white shadow"
+                    >
+                      🆘 SOS
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => setCockpitTheme((t) => (t === 'hud' ? 'sun' : 'hud'))}
@@ -1418,7 +1425,7 @@ export default function CockpitNavView({
                     className="px-2.5 py-1.5 rounded-lg text-xs font-bold bg-white/10 text-white border border-white/15 flex items-center gap-1"
                   >
                     <span>{viewMode === 'cockpit' ? '🗺️ Mapa' : '🧭 Cockpit'}</span>
-                    {ridersWithDistance.length > 0 && (
+                    {groupNavEnabled && ridersWithDistance.length > 0 && (
                       <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-emerald-500 text-slate-950 font-black">
                         +{ridersWithDistance.length}
                       </span>
@@ -1654,14 +1661,16 @@ export default function CockpitNavView({
       >
         {/* Barra de Controlos Superiores em Landscape */}
         <div className="hidden landscape:flex flex-wrap items-center justify-between gap-1.5 mb-2 shrink-0">
-          <button
-            type="button"
-            onClick={() => setShowSosModal(true)}
-            className="px-3 py-2 rounded-xl text-xs font-black bg-red-600 text-white shadow"
-            title="Enviar alerta de paragem/avaria ao pelotão"
-          >
-            🆘 SOS
-          </button>
+          {groupNavEnabled && (
+            <button
+              type="button"
+              onClick={() => setShowSosModal(true)}
+              className="px-3 py-2 rounded-xl text-xs font-black bg-red-600 text-white shadow"
+              title="Enviar alerta de paragem/avaria ao pelotão"
+            >
+              🆘 SOS
+            </button>
+          )}
 
           {!stage?.isFreeRide && (
             <button
@@ -1709,8 +1718,14 @@ export default function CockpitNavView({
             className="flex-1 py-2 px-2.5 rounded-xl text-xs font-extrabold text-white flex items-center justify-center gap-1.5 border border-slate-700"
             style={{ background: viewMode === 'map' ? '#1E466E' : '#131e2c' }}
           >
-            <span>{viewMode === 'cockpit' ? '🗺️ Mapa Pelotão' : '🧭 Velocímetro'}</span>
-            {ridersWithDistance.length > 0 && (
+            <span>
+              {viewMode === 'cockpit'
+                ? groupNavEnabled
+                  ? '🗺️ Mapa Pelotão'
+                  : '🗺️ Mapa Rota'
+                : '🧭 Velocímetro'}
+            </span>
+            {groupNavEnabled && ridersWithDistance.length > 0 && (
               <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-emerald-500 text-slate-950 font-black">
                 +{ridersWithDistance.length}
               </span>
@@ -1772,15 +1787,16 @@ export default function CockpitNavView({
               </div>
             )}
 
-            {/* Barra Superior Flutuante: Estado do Pelotão, Modo Waze 3D & Ecrã Inteiro */}
-            <div
-              className={`absolute ${
-                isFullscreenMap ? 'top-16 left-2 right-2' : 'top-2 left-2 right-2'
-              } z-[400] px-2.5 py-1.5 rounded-xl flex items-center justify-between gap-1.5 shadow-lg`}
-              style={{ background: 'rgba(13,21,32,0.92)', border: '1px solid rgba(255,255,255,0.16)' }}
-            >
-              <div className="min-w-0">
-                <div className="text-[10.5px] font-extrabold text-amber-300 flex items-center gap-1">
+            {/* Pílula compacta do Pelotão (apenas quando Navegação em Grupo está ativa) */}
+            {groupNavEnabled && (
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className={`absolute ${
+                  isFullscreenMap ? 'top-16 left-2' : 'top-2 left-2'
+                } z-[400] px-2.5 py-1.5 rounded-xl shadow-lg max-w-[64%]`}
+                style={{ background: 'rgba(13,21,32,0.88)', border: '1px solid rgba(255,255,255,0.16)' }}
+              >
+                <div className="text-[10.5px] font-extrabold text-amber-300 flex items-center gap-1.5">
                   <span>🏍️ Pelotão ({ridersWithDistance.length + 1})</span>
                   <span
                     className="inline-block w-2 h-2 rounded-full"
@@ -1789,87 +1805,121 @@ export default function CockpitNavView({
                     }}
                   />
                 </div>
-                <div className="text-[10px] text-slate-300 truncate">
-                  {ridersWithDistance.length === 0
-                    ? 'A aguardar grupo...'
-                    : ridersWithDistance
-                        .map(
-                          (r) =>
-                            `${r.displayName.split(' ')[0]} (${
-                              r.distanceMeters != null ? formatRemainingKm(r.distanceMeters) : '--'
-                            } · ${r.freshnessText})`
-                        )
-                        .join(' · ')}
-                </div>
-              </div>
-
-              <div className="flex items-center gap-1 shrink-0">
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setMapPerspectiveMode((prev) =>
-                      prev === 'carta_militar' ? 'bird_view' : 'carta_militar'
-                    );
-                  }}
-                  className="px-2 py-1 rounded-lg text-[10.5px] font-extrabold text-white"
-                  style={{
-                    background: mapPerspectiveMode === 'carta_militar' ? '#b45309' : '#334155',
-                  }}
-                  title="Alternar entre Carta Militar Topográfica (curvas de nível) e Mapa Vetorial 3D"
-                >
-                  {mapPerspectiveMode === 'carta_militar' ? '⛰️ Militar' : '🗺️ Vetor'}
-                </button>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setWazeFollowMode((v) => !v);
-                  }}
-                  className="px-2 py-1 rounded-lg text-[10.5px] font-extrabold text-white"
-                  style={{ background: wazeFollowMode ? '#0284c7' : '#334155' }}
-                  title="Alternar entre Rumo Waze 3D (Heading-Up) e Norte 2D"
-                >
-                  {wazeFollowMode ? '🧭 3D' : '⬆️ N'}
-                </button>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleToggleFullscreenMap();
-                  }}
-                  className="px-2 py-1 rounded-lg text-[10.5px] font-extrabold bg-slate-700 text-white"
-                  title="Expandir ou dividir ecrã do mapa (também com duplo toque)"
-                >
-                  {isFullscreenMap ? '⤡' : '⤢'}
-                </button>
                 {ridersWithDistance.length > 0 && (
+                  <div className="text-[10px] text-slate-300 truncate mt-0.5">
+                    {ridersWithDistance
+                      .map(
+                        (r) =>
+                          `${r.displayName.split(' ')[0]} (${
+                            r.distanceMeters != null ? formatRemainingKm(r.distanceMeters) : '--'
+                          })`
+                      )
+                      .join(' · ')}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Aba Expansível de Vista do Mapa (estilo MotoAtlas Solo — maximiza área visível do mapa) */}
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="absolute top-2 right-2 z-[410] flex flex-col items-end gap-1.5"
+            >
+              <button
+                type="button"
+                onClick={() => setShowMapControlsDrawer((v) => !v)}
+                className="px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold text-white shadow-lg flex items-center gap-1.5"
+                style={{
+                  background: 'rgba(13,21,32,0.9)',
+                  border: '1px solid rgba(214,186,130,0.45)',
+                }}
+                title="Abrir ou recolher opções de vista do mapa"
+              >
+                <span>
+                  {mapPerspectiveMode === 'carta_militar' ? '⛰️' : '🗺️'}{' '}
+                  {wazeFollowMode ? '3D' : '2D'}
+                </span>
+                <span className="text-amber-300 text-[10px]">
+                  {showMapControlsDrawer ? '▲' : '▼ Vista'}
+                </span>
+              </button>
+
+              {showMapControlsDrawer && (
+                <div
+                  className="p-2 rounded-2xl shadow-2xl flex flex-col gap-1.5 min-w-[162px]"
+                  style={{
+                    background: 'rgba(13,21,32,0.95)',
+                    border: '1px solid rgba(255,255,255,0.18)',
+                  }}
+                >
                   <button
                     type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setWazeFollowMode(false);
-                      handleFitAllPeloton();
+                    onClick={() =>
+                      setMapPerspectiveMode((prev) =>
+                        prev === 'carta_militar' ? 'bird_view' : 'carta_militar'
+                      )
+                    }
+                    className="w-full px-2.5 py-2 rounded-xl text-[11px] font-extrabold text-white text-left flex items-center justify-between"
+                    style={{
+                      background: mapPerspectiveMode === 'carta_militar' ? '#b45309' : '#1e293b',
                     }}
-                    className="px-2 py-1 rounded-lg text-[10.5px] font-bold bg-sky-700 text-white"
-                    title="Enquadrar todo o pelotão"
                   >
-                    🎯
+                    <span>
+                      {mapPerspectiveMode === 'carta_militar'
+                        ? '⛰️ Carta Militar'
+                        : '🗺️ Mapa Vetorial'}
+                    </span>
+                    <span className="text-[9.5px] opacity-75">Alternar</span>
                   </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setShareGroupLive((v) => !v)}
-                  className="px-2 py-1 rounded-lg text-[10.5px] font-bold"
-                  style={
-                    shareGroupLive
-                      ? { background: '#059669', color: '#fff' }
-                      : { background: '#334155', color: '#cbd5e1' }
-                  }
-                >
-                  {shareGroupLive ? '📡' : '🙈'}
-                </button>
-              </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setWazeFollowMode((v) => !v)}
+                    className="w-full px-2.5 py-2 rounded-xl text-[11px] font-extrabold text-white text-left flex items-center justify-between"
+                    style={{ background: wazeFollowMode ? '#0284c7' : '#1e293b' }}
+                  >
+                    <span>{wazeFollowMode ? '🧭 Rumo 3D' : '⬆️ Norte 2D'}</span>
+                    <span className="text-[9.5px] opacity-75">Alternar</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleToggleFullscreenMap()}
+                    className="w-full px-2.5 py-2 rounded-xl text-[11px] font-extrabold bg-slate-800 text-white text-left flex items-center justify-between"
+                  >
+                    <span>{isFullscreenMap ? '⤡ Dividir Ecrã' : '⤢ Ecrã Inteiro'}</span>
+                  </button>
+
+                  {groupNavEnabled && ridersWithDistance.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setWazeFollowMode(false);
+                        handleFitAllPeloton();
+                        setShowMapControlsDrawer(false);
+                      }}
+                      className="w-full px-2.5 py-2 rounded-xl text-[11px] font-extrabold bg-sky-700 text-white text-left"
+                    >
+                      🎯 Enquadrar Grupo
+                    </button>
+                  )}
+
+                  {groupNavEnabled && (
+                    <button
+                      type="button"
+                      onClick={() => setShareGroupLive((v) => !v)}
+                      className="w-full px-2.5 py-2 rounded-xl text-[11px] font-extrabold text-left"
+                      style={
+                        shareGroupLive
+                          ? { background: '#059669', color: '#fff' }
+                          : { background: '#334155', color: '#cbd5e1' }
+                      }
+                    >
+                      {shareGroupLive ? '📡 GPS Partilhado' : '🙈 GPS Oculto'}
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* Velocímetro flutuante compacto sobre o mapa */}
@@ -2007,26 +2057,41 @@ export default function CockpitNavView({
               </button>
             </div>
 
-            {/* Cartão Compacto do Pelotão (com Frescura GPS & Modo Túnel) */}
+            {/* Cartão Compacto do Pelotão (apenas se Navegação em Grupo ativa) ou atalho direto ao Mapa */}
             <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                onClick={() => setViewMode('map')}
-                className="flex-1 min-w-0 px-3 py-2 rounded-2xl flex items-center justify-between text-xs transition"
-                style={{ background: '#131e2c', border: '1px solid #223244' }}
-              >
-                <span className="font-bold text-slate-200 truncate">
-                  {!isNetworkOnline ? '🚇 Offline · ' : '🏍️ '}
-                  {ridersWithDistance.length === 0
-                    ? shareGroupLive
-                      ? 'Pelotão: GPS ativo'
-                      : 'Pelotão: pausado'
-                    : `${ridersWithDistance.length} mota(s) · máx ${formatRemainingKm(
-                        farthestRider?.distanceMeters || 0
-                      )} (${farthestRider?.freshnessText})`}
-                </span>
-                <span className="font-bold text-sky-400 shrink-0 ml-1">Mapa →</span>
-              </button>
+              {groupNavEnabled ? (
+                <button
+                  type="button"
+                  onClick={() => setViewMode('map')}
+                  className="flex-1 min-w-0 px-3 py-2 rounded-2xl flex items-center justify-between text-xs transition"
+                  style={{ background: '#131e2c', border: '1px solid #223244' }}
+                >
+                  <span className="font-bold text-slate-200 truncate">
+                    {!isNetworkOnline ? '🚇 Offline · ' : '🏍️ '}
+                    {ridersWithDistance.length === 0
+                      ? shareGroupLive
+                        ? 'Pelotão: GPS ativo'
+                        : 'Pelotão: pausado'
+                      : `${ridersWithDistance.length} mota(s) · máx ${formatRemainingKm(
+                          farthestRider?.distanceMeters || 0
+                        )} (${farthestRider?.freshnessText})`}
+                  </span>
+                  <span className="font-bold text-sky-400 shrink-0 ml-1">Mapa →</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setViewMode('map')}
+                  className="flex-1 min-w-0 px-3 py-2 rounded-2xl flex items-center justify-between text-xs transition"
+                  style={{ background: '#131e2c', border: '1px solid #223244' }}
+                >
+                  <span className="font-bold text-slate-200 truncate">
+                    {!isNetworkOnline ? '🚇 Modo Offline · ' : '🗺️ '}
+                    Navegação Individual
+                  </span>
+                  <span className="font-bold text-sky-400 shrink-0 ml-1">Ver Mapa →</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={handleParkMotoAndShare}
@@ -2315,7 +2380,7 @@ export default function CockpitNavView({
       )}
 
       {/* Modal SOS / Avaria com Botões Grandes (Ergonomia para Luvas) */}
-      {showSosModal && (
+      {groupNavEnabled && showSosModal && (
         <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
           <div
             className="w-full max-w-md rounded-3xl p-4 space-y-3 shadow-2xl"

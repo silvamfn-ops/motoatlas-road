@@ -16,17 +16,15 @@ import {
 } from './utils/offlineStore';
 import { buildTurnByTurnRouteFromWaypoints, fetchSpeedCamerasAlongRoute } from './utils/turnByTurnEngine';
 import CockpitNavView from './components/CockpitNavView';
-import FreeRideModal from './components/FreeRideModal';
-import OfflineMapsManagerModal from './components/OfflineMapsManagerModal';
+import SettingsPage from './components/SettingsPage';
 import maplibregl from 'maplibre-gl';
 import {
   inicializarProtocoloPMTiles,
   obterRegioesOfflineGuardadas,
 } from './utils/offlineVectorMapService';
-import { getSavedGeminiKey, saveGeminiKey, clearGeminiKey } from './utils/aiRoadCopilot';
 import { prefetchCorridorTiles } from './utils/mapTilePrefetcher';
 
-const APP_VERSION = '1.8.2';
+const APP_VERSION = '2.1.0';
 
 applyMagicLinkIfPresent();
 
@@ -80,14 +78,16 @@ export default function App() {
   const [speedMarginKmh, setSpeedMarginKmh] = useState(() =>
     Number(localStorage.getItem('ma_road_speed_margin') || 3)
   );
+  const [groupNavEnabled, setGroupNavEnabled] = useState(() => {
+    const saved = localStorage.getItem('ma_road_group_nav_enabled');
+    return saved === null ? true : saved === 'true';
+  });
 
+  const [activeScreen, setActiveScreen] = useState('stages'); // 'stages' | 'settings'
   const [startingStageId, setStartingStageId] = useState(null);
   const [prefetchProgress, setPrefetchProgress] = useState({}); // { [stageId]: percent }
   const [activeNavStage, setActiveNavStage] = useState(null);
   const [activeNavRoute, setActiveNavRoute] = useState(null);
-  const [showFreeRideModal, setShowFreeRideModal] = useState(false);
-  const [showAiConfig, setShowAiConfig] = useState(false);
-  const [showOfflineMapsModal, setShowOfflineMapsModal] = useState(false);
   const [offlineRegionsCount, setOfflineRegionsCount] = useState(
     () => obterRegioesOfflineGuardadas().length
   );
@@ -97,11 +97,14 @@ export default function App() {
       setOfflineRegionsCount(lista.length);
     });
   }, []);
-  const [geminiKeyInput, setGeminiKeyInput] = useState(() => getSavedGeminiKey());
 
   useEffect(() => {
     localStorage.setItem('ma_road_speed_margin', String(speedMarginKmh));
   }, [speedMarginKmh]);
+
+  useEffect(() => {
+    localStorage.setItem('ma_road_group_nav_enabled', String(groupNavEnabled));
+  }, [groupNavEnabled]);
 
   useEffect(() => {
     const onOnline = () => setIsOnline(true);
@@ -349,6 +352,7 @@ export default function App() {
       <CockpitNavView
         tripId={selectedTripId}
         isOnline={isOnline}
+        groupNavEnabled={groupNavEnabled}
         currentUserProfile={currentUserProfile}
         stage={activeNavStage}
         stageWaypoints={waypointsByStage[activeNavStage.id] || []}
@@ -464,26 +468,6 @@ export default function App() {
             {authBusy ? '⏳ A entrar...' : 'Entrar no Cockpit'}
           </button>
 
-          <button
-            type="button"
-            onClick={() => setShowFreeRideModal(true)}
-            className="w-full py-3 rounded-xl text-sm font-extrabold text-white shadow flex items-center justify-center gap-2"
-            style={{ background: 'linear-gradient(135deg, #059669, #047857)' }}
-          >
-            ⚡ Giro Livre Rápido (GPS → Morada)
-          </button>
-
-          {showFreeRideModal && (
-            <FreeRideModal
-              onClose={() => setShowFreeRideModal(false)}
-              onStartFreeRide={(stageObj, routeObj) => {
-                setShowFreeRideModal(false);
-                setActiveNavStage(stageObj);
-                setActiveNavRoute(routeObj);
-              }}
-            />
-          )}
-
           {!config.isFromEnv && (
             <div className="text-center pt-1">
               <button
@@ -501,6 +485,21 @@ export default function App() {
           )}
         </form>
       </div>
+    );
+  }
+
+  if (activeScreen === 'settings') {
+    return (
+      <SettingsPage
+        onBack={() => setActiveScreen('stages')}
+        groupNavEnabled={groupNavEnabled}
+        onToggleGroupNav={setGroupNavEnabled}
+        speedMarginKmh={speedMarginKmh}
+        onChangeSpeedMargin={setSpeedMarginKmh}
+        voiceEnabled={voiceEnabled}
+        onToggleVoice={() => setVoiceEnabled((v) => !v)}
+        onRegionsUpdated={(lista) => setOfflineRegionsCount(lista.length)}
+      />
     );
   }
 
@@ -546,6 +545,20 @@ export default function App() {
               </button>
               <button
                 type="button"
+                onClick={() => setActiveScreen('settings')}
+                className="df2-header-btn px-2.5 py-1.5 rounded-xl text-xs font-extrabold flex items-center gap-1"
+                title="Configurações da aplicação"
+              >
+                <span>⚙️</span>
+                <span className="hidden sm:inline">Configurações</span>
+                {offlineRegionsCount > 0 && (
+                  <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-emerald-500 text-slate-950 font-black">
+                    {offlineRegionsCount}
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
                 onClick={() => supabase?.auth.signOut()}
                 className="df2-header-btn px-2.5 py-1.5 rounded-xl text-xs font-bold"
               >
@@ -571,123 +584,39 @@ export default function App() {
       </header>
 
       <main className="flex-1 px-4 pt-4 max-w-lg sm:max-w-xl landscape:max-w-5xl mx-auto w-full space-y-3.5 safe-x">
+        {/* Resumo compacto do estado ativo com acesso direto às Configurações */}
         <button
           type="button"
-          onClick={() => setShowFreeRideModal(true)}
-          className="w-full p-3.5 rounded-2xl text-left flex items-center justify-between gap-3 shadow-md transition active:scale-[0.99]"
-          style={{
-            background: 'linear-gradient(135deg, #11253c, #1e466e)',
-            border: '1.5px solid rgba(214,186,130,0.45)',
-          }}
+          onClick={() => setActiveScreen('settings')}
+          className="df-card w-full p-3 flex items-center justify-between gap-2 text-xs text-left transition active:scale-[0.99]"
         >
-          <div>
-            <div className="text-sm font-black text-white">
-              ⚡ Giro Livre — Navegar para Morada ou Mapa
-            </div>
-            <div className="text-[11.5px] text-sky-200 mt-0.5">
-              Usa o teu GPS atual como partida para qualquer destino fora do roteiro
-            </div>
-          </div>
-          <span className="px-3 py-2 rounded-xl text-xs font-black bg-emerald-600 text-white shrink-0">
-            🧭 Abrir
-          </span>
-        </button>
-
-        <div className="df-card p-3.5 flex items-center justify-between gap-2 text-xs">
-          <div className="flex items-center gap-2">
-            <span className="font-bold" style={{ color: 'var(--muted)' }}>
-              Alerta excesso:
-            </span>
-            <select
-              value={speedMarginKmh}
-              onChange={(e) => setSpeedMarginKmh(Number(e.target.value))}
-              className="df-input px-2 py-1 font-bold"
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              className="px-2 py-0.5 rounded-lg font-extrabold"
+              style={
+                groupNavEnabled
+                  ? { background: 'rgba(16,185,129,0.2)', color: '#6ee7b7' }
+                  : { background: 'rgba(148,163,184,0.2)', color: '#cbd5e1' }
+              }
             >
-              <option value={0}>Exacto (+0 km/h)</option>
-              <option value={3}>+3 km/h</option>
-              <option value={5}>+5 km/h</option>
-              <option value={10}>+10 km/h</option>
-            </select>
-          </div>
-          <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => setShowOfflineMapsModal(true)}
-              className="df-input px-2.5 py-1.5 font-bold flex items-center gap-1"
+              {groupNavEnabled ? '🏍️ Grupo Ativo' : '👤 Modo Individual'}
+            </span>
+            <span
+              className="px-2 py-0.5 rounded-lg font-extrabold"
               style={
                 offlineRegionsCount > 0
-                  ? { borderColor: '#10b981', color: '#34d399' }
-                  : undefined
+                  ? { background: 'rgba(2,132,199,0.2)', color: '#7dd3fc' }
+                  : { background: 'rgba(148,163,184,0.15)', color: 'var(--muted)' }
               }
-              title="Carregar ou gerir ficheiros .pmtiles locais no iPhone"
             >
-              <span>📦 Mapas Offline</span>
-              {offlineRegionsCount > 0 && (
-                <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-emerald-500 text-slate-950 font-black">
-                  {offlineRegionsCount}
-                </span>
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowAiConfig((v) => !v)}
-              className="df-input px-2.5 py-1.5 font-bold"
-              title="Configurar chave Gemini AI (opcional)"
-            >
-              🤖 {getSavedGeminiKey() ? 'IA Gemini ✓' : 'IA Clima'}
-            </button>
-            <button
-              type="button"
-              onClick={() => setVoiceEnabled((v) => !v)}
-              className="df-input px-3 py-1.5 font-bold"
-            >
-              {voiceEnabled ? '🔊 Voz' : '🔇 Mudo'}
-            </button>
+              📦 {offlineRegionsCount} {offlineRegionsCount === 1 ? 'mapa local' : 'mapas locais'}
+            </span>
+            <span style={{ color: 'var(--muted)' }}>
+              · +{speedMarginKmh} km/h · {voiceEnabled ? '🔊' : '🔇'}
+            </span>
           </div>
-        </div>
-
-        {showAiConfig && (
-          <div className="df-card p-3.5 space-y-2 text-xs">
-            <div className="font-extrabold">
-              🤖 Copiloto IA · Chave Google Gemini (Opcional)
-            </div>
-            <p className="m-0" style={{ color: 'var(--muted)' }}>
-              O clima, temperatura, vento e estado da via funcionam automaticamente sem chave. Se inserires uma chave gratuita do Google AI Studio, os avisos passam a ser sintetizados por IA e podes fazer perguntas em viagem.
-            </p>
-            <div className="flex gap-2">
-              <input
-                type="password"
-                value={geminiKeyInput}
-                onChange={(e) => setGeminiKeyInput(e.target.value)}
-                placeholder="AIzaSy..."
-                className="df-input flex-1 px-3 py-2 text-xs"
-              />
-              <button
-                type="button"
-                onClick={() => {
-                  saveGeminiKey(geminiKeyInput);
-                  setShowAiConfig(false);
-                }}
-                className="px-3 py-2 rounded-xl font-extrabold text-white"
-                style={{ background: '#059669' }}
-              >
-                Guardar
-              </button>
-              {getSavedGeminiKey() && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    clearGeminiKey();
-                    setGeminiKeyInput('');
-                  }}
-                  className="px-2.5 py-2 rounded-xl font-bold bg-red-600/80 text-white"
-                >
-                  Limpar
-                </button>
-              )}
-            </div>
-          </div>
-        )}
+          <span className="font-extrabold text-sky-400 shrink-0">⚙️ Configurar →</span>
+        </button>
 
         {stages.length === 0 ? (
           <div className="df-card p-6 text-center space-y-2">
@@ -699,106 +628,89 @@ export default function App() {
           </div>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
-          {stages.map((st) => {
-            const wps = waypointsByStage[st.id] || [];
-            const realStopsCount = wps.filter((w) => !w.is_via_point).length;
-            const hasOfflineCache = Boolean(loadStageNavRoute(st.id));
-            const isStarting = startingStageId === st.id;
+            {stages.map((st) => {
+              const wps = waypointsByStage[st.id] || [];
+              const realStopsCount = wps.filter((w) => !w.is_via_point).length;
+              const hasOfflineCache = Boolean(loadStageNavRoute(st.id));
+              const isStarting = startingStageId === st.id;
 
-            return (
-              <div key={st.id} className="df-card p-4 space-y-3">
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <div className="flex items-center gap-2 text-[11px] font-extrabold uppercase tracking-wider" style={{ color: 'var(--gold)' }}>
-                      <span>Dia {st.day_number}</span>
-                      {st.stage_date && (
-                        <span>
-                          ·{' '}
-                          {new Date(`${st.stage_date}T00:00:00`).toLocaleDateString('pt-PT', {
-                            day: '2-digit',
-                            month: 'short',
-                          })}
-                        </span>
-                      )}
-                      {hasOfflineCache && (
-                        <span className="text-emerald-400">· ✓ Offline pronto</span>
-                      )}
-                    </div>
-                    <h3 className="text-base font-bold m-0 mt-0.5">{st.title}</h3>
-                    <div className="text-xs mt-1" style={{ color: 'var(--accent-bright)' }}>
-                      {st.origin_name} → {st.destination_name}
+              return (
+                <div key={st.id} className="df-card p-4 space-y-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div
+                        className="flex items-center gap-2 text-[11px] font-extrabold uppercase tracking-wider"
+                        style={{ color: 'var(--gold)' }}
+                      >
+                        <span>Dia {st.day_number}</span>
+                        {st.stage_date && (
+                          <span>
+                            ·{' '}
+                            {new Date(`${st.stage_date}T00:00:00`).toLocaleDateString('pt-PT', {
+                              day: '2-digit',
+                              month: 'short',
+                            })}
+                          </span>
+                        )}
+                        {hasOfflineCache && (
+                          <span className="text-emerald-400">· ✓ Offline pronto</span>
+                        )}
+                      </div>
+                      <h3 className="text-base font-bold m-0 mt-0.5">{st.title}</h3>
+                      <div className="text-xs mt-1" style={{ color: 'var(--accent-bright)' }}>
+                        {st.origin_name} → {st.destination_name}
+                      </div>
                     </div>
                   </div>
-                </div>
 
-                <div
-                  className="flex items-center justify-between text-xs px-3 py-2 rounded-xl"
-                  style={{ background: 'var(--surface-2)' }}
-                >
-                  <span>
-                    🛣️ <b>{st.estimated_distance_km || 0} km</b>
-                  </span>
-                  <span>
-                    📍 <b>{realStopsCount}</b> paragens
-                  </span>
-                  <span>
-                    ⏱️ ~{Math.floor((st.estimated_duration_minutes || 0) / 60)}h
-                    {String((st.estimated_duration_minutes || 0) % 60).padStart(2, '0')}m
-                  </span>
-                </div>
+                  <div
+                    className="flex items-center justify-between text-xs px-3 py-2 rounded-xl"
+                    style={{ background: 'var(--surface-2)' }}
+                  >
+                    <span>
+                      🛣️ <b>{st.estimated_distance_km || 0} km</b>
+                    </span>
+                    <span>
+                      📍 <b>{realStopsCount}</b> paragens
+                    </span>
+                    <span>
+                      ⏱️ ~{Math.floor((st.estimated_duration_minutes || 0) / 60)}h
+                      {String((st.estimated_duration_minutes || 0) % 60).padStart(2, '0')}m
+                    </span>
+                  </div>
 
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={isStarting || wps.length < 2}
-                    onClick={() => handleStartStage(st)}
-                    className="flex-1 py-3.5 rounded-2xl text-sm font-black text-white shadow-lg flex items-center justify-center gap-2 transition active:scale-[0.99] disabled:opacity-50"
-                    style={{ background: 'linear-gradient(135deg, #059669, #047857)' }}
-                  >
-                    {isStarting
-                      ? '⏳ A calcular...'
-                      : '🧭 Iniciar Etapa'}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={!isOnline || wps.length < 2 || prefetchProgress[st.id] != null}
-                    onClick={() => handlePrefetchStageOffline(st)}
-                    className="df-input px-3.5 py-3.5 rounded-2xl text-xs font-extrabold shrink-0 disabled:opacity-50"
-                    title="Pré-descarregar curvas e blocos do mapa para zonas sem rede / túneis"
-                  >
-                    {prefetchProgress[st.id] != null
-                      ? prefetchProgress[st.id] === 100
-                        ? '✅ 100%'
-                        : `📥 ${prefetchProgress[st.id]}%`
-                      : hasOfflineCache
-                      ? '🗺️ Atualizar Offline'
-                      : '📥 Mapa Offline'}
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={isStarting || wps.length < 2}
+                      onClick={() => handleStartStage(st)}
+                      className="flex-1 py-3.5 rounded-2xl text-sm font-black text-white shadow-lg flex items-center justify-center gap-2 transition active:scale-[0.99] disabled:opacity-50"
+                      style={{ background: 'linear-gradient(135deg, #059669, #047857)' }}
+                    >
+                      {isStarting ? '⏳ A calcular...' : '🧭 Iniciar Etapa'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!isOnline || wps.length < 2 || prefetchProgress[st.id] != null}
+                      onClick={() => handlePrefetchStageOffline(st)}
+                      className="df-input px-3.5 py-3.5 rounded-2xl text-xs font-extrabold shrink-0 disabled:opacity-50"
+                      title="Pré-descarregar curvas e blocos do mapa para zonas sem rede / túneis"
+                    >
+                      {prefetchProgress[st.id] != null
+                        ? prefetchProgress[st.id] === 100
+                          ? '✅ 100%'
+                          : `📥 ${prefetchProgress[st.id]}%`
+                        : hasOfflineCache
+                        ? '🗺️ Atualizar Offline'
+                        : '📥 Mapa Offline'}
+                    </button>
+                  </div>
                 </div>
-              </div>
-            );
-          })}
+              );
+            })}
           </div>
         )}
       </main>
-
-      {showFreeRideModal && (
-        <FreeRideModal
-          onClose={() => setShowFreeRideModal(false)}
-          onStartFreeRide={(stageObj, routeObj) => {
-            setShowFreeRideModal(false);
-            setActiveNavStage(stageObj);
-            setActiveNavRoute(routeObj);
-          }}
-        />
-      )}
-
-      {showOfflineMapsModal && (
-        <OfflineMapsManagerModal
-          onClose={() => setShowOfflineMapsModal(false)}
-          onRegionsUpdated={(lista) => setOfflineRegionsCount(lista.length)}
-        />
-      )}
     </div>
   );
 }
