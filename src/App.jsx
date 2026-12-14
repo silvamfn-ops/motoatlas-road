@@ -22,7 +22,6 @@ import {
   inicializarProtocoloPMTiles,
   obterRegioesOfflineGuardadas,
 } from './utils/offlineVectorMapService';
-import { prefetchCorridorTiles } from './utils/mapTilePrefetcher';
 
 const APP_VERSION = '2.1.0';
 
@@ -30,22 +29,14 @@ applyMagicLinkIfPresent();
 
 function MotoAtlasRoadLogo({ size = 34 }) {
   return (
-    <svg viewBox="0 0 64 64" width={size} height={size} className="block">
-      <defs>
-        <linearGradient id="rBg" x1="0%" y1="0%" x2="100%" y2="100%">
-          <stop offset="0%" stopColor="#09121d" />
-          <stop offset="100%" stopColor="#173653" />
-        </linearGradient>
-        <linearGradient id="rGold" x1="0%" y1="0%" x2="100%" y2="100%">
-          <stop offset="0%" stopColor="#f3dfae" />
-          <stop offset="100%" stopColor="#b8934f" />
-        </linearGradient>
-      </defs>
-      <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#rBg)" />
-      <path d="M21 50 L28 16 H36 L43 50 Z" fill="#1e293b" stroke="url(#rGold)" strokeWidth="2" />
-      <path d="M32 20 V26 M32 31 V37 M32 42 V47" stroke="#f3dfae" strokeWidth="2.5" strokeLinecap="round" />
-      <path d="M32 9 L39 18 H25 Z" fill="#10b981" />
-    </svg>
+    <img
+      src="./icon-squircle-512.png"
+      alt="MotoAtlas Road"
+      width={size}
+      height={size}
+      style={{ width: size, height: size }}
+      className="block rounded-[22%] object-cover shadow-sm"
+    />
   );
 }
 
@@ -85,7 +76,6 @@ export default function App() {
 
   const [activeScreen, setActiveScreen] = useState('stages'); // 'stages' | 'settings'
   const [startingStageId, setStartingStageId] = useState(null);
-  const [prefetchProgress, setPrefetchProgress] = useState({}); // { [stageId]: percent }
   const [activeNavStage, setActiveNavStage] = useState(null);
   const [activeNavRoute, setActiveNavRoute] = useState(null);
   const [offlineRegionsCount, setOfflineRegionsCount] = useState(
@@ -240,44 +230,6 @@ export default function App() {
     }
   }
 
-  async function handlePrefetchStageOffline(stage) {
-    if (!isOnline) {
-      alert('Precisas de ligação Wi-Fi ou 4G/5G para pré-descarregar o mapa da etapa.');
-      return;
-    }
-    const wps = waypointsByStage[stage.id] || [];
-    if (wps.length < 2) return;
-    setPrefetchProgress((prev) => ({ ...prev, [stage.id]: 5 }));
-    try {
-      const routeObj = await buildTurnByTurnRouteFromWaypoints(wps, stage);
-      const speedCameras = await fetchSpeedCamerasAlongRoute(routeObj.polyline || []);
-      const enrichedRouteObj = { ...routeObj, speedCameras };
-      saveStageNavRoute(stage.id, enrichedRouteObj);
-      setPrefetchProgress((prev) => ({ ...prev, [stage.id]: 20 }));
-
-      await prefetchCorridorTiles(routeObj.polyline || [], (pct) => {
-        const mapped = 20 + Math.round(pct * 0.8);
-        setPrefetchProgress((prev) => ({ ...prev, [stage.id]: mapped }));
-      });
-
-      setPrefetchProgress((prev) => ({ ...prev, [stage.id]: 100 }));
-      setTimeout(() => {
-        setPrefetchProgress((prev) => {
-          const next = { ...prev };
-          delete next[stage.id];
-          return next;
-        });
-      }, 2200);
-    } catch (err) {
-      setPrefetchProgress((prev) => {
-        const next = { ...prev };
-        delete next[stage.id];
-        return next;
-      });
-      alert('Erro ao preparar etapa offline: ' + err.message);
-    }
-  }
-
   async function handleStartStage(stage) {
     const wps = waypointsByStage[stage.id] || [];
     setStartingStageId(stage.id);
@@ -288,7 +240,6 @@ export default function App() {
         const speedCameras = await fetchSpeedCamerasAlongRoute(routeObj.polyline || []);
         routeObj = { ...routeObj, speedCameras };
         saveStageNavRoute(stage.id, routeObj);
-        prefetchCorridorTiles(routeObj.polyline || []).catch(() => {});
       } else {
         routeObj = loadStageNavRoute(stage.id);
         if (!routeObj) {
@@ -631,7 +582,6 @@ export default function App() {
             {stages.map((st) => {
               const wps = waypointsByStage[st.id] || [];
               const realStopsCount = wps.filter((w) => !w.is_via_point).length;
-              const hasOfflineCache = Boolean(loadStageNavRoute(st.id));
               const isStarting = startingStageId === st.id;
 
               return (
@@ -651,9 +601,6 @@ export default function App() {
                               month: 'short',
                             })}
                           </span>
-                        )}
-                        {hasOfflineCache && (
-                          <span className="text-emerald-400">· ✓ Offline pronto</span>
                         )}
                       </div>
                       <h3 className="text-base font-bold m-0 mt-0.5">{st.title}</h3>
@@ -679,32 +626,15 @@ export default function App() {
                     </span>
                   </div>
 
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      disabled={isStarting || wps.length < 2}
-                      onClick={() => handleStartStage(st)}
-                      className="flex-1 py-3.5 rounded-2xl text-sm font-black text-white shadow-lg flex items-center justify-center gap-2 transition active:scale-[0.99] disabled:opacity-50"
-                      style={{ background: 'linear-gradient(135deg, #059669, #047857)' }}
-                    >
-                      {isStarting ? '⏳ A calcular...' : '🧭 Iniciar Etapa'}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={!isOnline || wps.length < 2 || prefetchProgress[st.id] != null}
-                      onClick={() => handlePrefetchStageOffline(st)}
-                      className="df-input px-3.5 py-3.5 rounded-2xl text-xs font-extrabold shrink-0 disabled:opacity-50"
-                      title="Pré-descarregar curvas e blocos do mapa para zonas sem rede / túneis"
-                    >
-                      {prefetchProgress[st.id] != null
-                        ? prefetchProgress[st.id] === 100
-                          ? '✅ 100%'
-                          : `📥 ${prefetchProgress[st.id]}%`
-                        : hasOfflineCache
-                        ? '🗺️ Atualizar Offline'
-                        : '📥 Mapa Offline'}
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    disabled={isStarting || wps.length < 2}
+                    onClick={() => handleStartStage(st)}
+                    className="w-full py-3.5 rounded-2xl text-sm font-black text-white shadow-lg flex items-center justify-center gap-2 transition active:scale-[0.99] disabled:opacity-50"
+                    style={{ background: 'linear-gradient(135deg, #059669, #047857)' }}
+                  >
+                    {isStarting ? '⏳ A calcular...' : '🧭 Iniciar Etapa'}
+                  </button>
                 </div>
               );
             })}

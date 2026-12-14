@@ -1,10 +1,11 @@
-const CACHE_NAME = 'motoatlas-road-shell-v2.0.0';
+const CACHE_NAME = 'motoatlas-road-shell-v2.1.0';
 const TILES_CACHE_NAME = 'motoatlas-road-tiles-v2';
 const APP_SHELL = [
   './',
   './index.html',
   './manifest.json',
   './icon.svg',
+  './icon-squircle-512.png',
   './apple-touch-icon.png',
   './icon-192.png',
   './icon-512.png'
