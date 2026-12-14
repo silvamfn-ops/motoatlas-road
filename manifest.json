@@ -1,0 +1,30 @@
+{
+  "name": "MotoAtlas Road \u2014 Cockpit Turn-by-Turn",
+  "short_name": "MotoAtlas Road",
+  "description": "Copiloto de navega\u00e7\u00e3o Turn-by-Turn 2.5D vetorial, mapas offline PMTiles, carta topogr\u00e1fica militar e radar de pelot\u00e3o em tempo real.",
+  "start_url": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0d1520",
+  "theme_color": "#0d1520",
+  "icons": [
+    {
+      "src": "./icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

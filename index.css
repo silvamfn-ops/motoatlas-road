@@ -1,0 +1,462 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root,
+[data-theme="dark"] {
+  --bg: #0d1520;
+  --header-bg: linear-gradient(135deg, #09121d, #142840);
+  --surface: #131e2c;
+  --surface-2: #1a283a;
+  --surface-hover: #21334a;
+  --line: #223244;
+  --line-strong: #355070;
+  --text: #e8eef5;
+  --muted: #93a4b7;
+  --accent: #5b9bd5;
+  --accent-deep: #173653;
+  --accent-bright: #73aee3;
+  --gold: #d6ba82;
+  --gold-soft: rgba(214, 186, 130, 0.18);
+  --silver: #c5ccd4;
+  --good: #66bb9a;
+  --warn: #e6a23c;
+  --red: #e57373;
+  --shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.28);
+  --shadow-card: 0 8px 24px rgba(0, 0, 0, 0.38);
+  --shadow-lg: 0 18px 42px rgba(0, 0, 0, 0.55);
+  --radius-card: 16px;
+}
+
+[data-theme="light"] {
+  --bg: #f4f6f9;
+  --header-bg: linear-gradient(135deg, #11253c, #1e4466);
+  --surface: #ffffff;
+  --surface-2: #f0f3f7;
+  --surface-hover: #e8eef4;
+  --line: #dce4ec;
+  --line-strong: #b8c6d4;
+  --text: #192838;
+  --muted: #68798a;
+  --accent: #173653;
+  --accent-deep: #11253c;
+  --accent-bright: #1f486e;
+  --gold: #c5a56b;
+  --gold-soft: rgba(197, 165, 107, 0.16);
+  --silver: #334155;
+  --good: #245d49;
+  --warn: #c97a1e;
+  --red: #b54747;
+  --shadow-sm: 0 2px 8px rgba(20, 43, 69, 0.04);
+  --shadow-card: 0 6px 18px rgba(20, 43, 69, 0.08);
+  --shadow-lg: 0 16px 38px rgba(13, 28, 45, 0.24);
+  --radius-card: 16px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  background-color: var(--bg);
+  color: var(--text);
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-variant-numeric: tabular-nums;
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+/* Cabeçalho estilo DuoFin 2 */
+.df2-header {
+  background: var(--header-bg);
+  color: #ffffff;
+  border-radius: 0 0 22px 22px;
+  box-shadow: 0 4px 14px rgba(17, 37, 60, 0.18);
+}
+
+[data-theme="dark"] .df2-header {
+  border-bottom: 1px solid var(--line);
+}
+
+.df2-brandmark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1.5px solid #d8bd88;
+  border-radius: 12px;
+  overflow: hidden;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.22);
+}
+
+.df2-version-badge {
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: #e1c58f;
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 5px 11px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.df2-header-btn {
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  color: #ffffff;
+  border-radius: 10px;
+  transition: background-color 0.15s ease, transform 0.1s ease;
+}
+
+.df2-header-btn:hover {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.df2-header-btn.is-active {
+  background: #e1c58f;
+  color: #11253c;
+  border-color: #e1c58f;
+}
+
+.df-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-sm);
+  transition: background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+/* Cartões KPI com barra lateral colorida estilo DuoFin 2 */
+.df2-stat {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-left-width: 4px;
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-sm);
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.df2-stat-bal { border-left-color: var(--accent); }
+.df2-stat-inc { border-left-color: var(--good); }
+.df2-stat-sav { border-left-color: var(--gold); }
+.df2-stat-warn { border-left-color: var(--warn); }
+
+.df-input {
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  color: var(--text);
+  border-radius: 10px;
+  transition: border-color 0.15s ease, background-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.df-input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--gold-soft);
+}
+
+.df-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  color: var(--accent-bright);
+}
+
+/* Controlo segmentado Básico / Detalhado estilo DuoFin 2 */
+.df2-segmented {
+  display: inline-flex;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 2px;
+}
+
+.df2-seg-btn {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+  padding: 5px 12px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.df2-seg-btn.active {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-sm);
+}
+
+/* Toast escuro flutuante estilo DuoFin 2 */
+.df2-toast {
+  background: #142b45;
+  color: #ffffff;
+  border: 1px solid rgba(225, 197, 143, 0.35);
+  border-radius: 12px;
+  box-shadow: var(--shadow-card);
+}
+
+.leaflet-tile-pane {
+  filter: none !important;
+}
+
+.stage-day-badge {
+  background: #12263d;
+  color: #ffffff;
+  border: 2px solid #d8bd88;
+  border-radius: 999px;
+  padding: 2px 7px;
+  font-size: 11px;
+  font-weight: 800;
+  white-space: nowrap;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+}
+
+@keyframes wpPulse {
+  0%, 100% {
+    transform: scale(1);
+    box-shadow: 0 0 0 0 rgba(216, 189, 136, 0.85), 0 3px 10px rgba(0, 0, 0, 0.55);
+  }
+  50% {
+    transform: scale(1.16);
+    box-shadow: 0 0 0 8px rgba(216, 189, 136, 0), 0 4px 14px rgba(0, 0, 0, 0.65);
+  }
+}
+
+.wp-pin-selected {
+  animation: wpPulse 1.6s infinite ease-in-out;
+  border: 3px solid #facc15 !important;
+}
+
+
+/* Safe-area iPhone / iOS notch & home indicator */
+.safe-top {
+  padding-top: max(12px, env(safe-area-inset-top));
+}
+
+.safe-bottom {
+  padding-bottom: max(10px, env(safe-area-inset-bottom));
+}
+
+.tour-bottom-nav {
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+  box-shadow: 0 -6px 24px rgba(0, 0, 0, 0.25);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+
+@keyframes speedAlertPulse {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.65);
+    border-color: #ef4444;
+  }
+  50% {
+    box-shadow: 0 0 0 10px rgba(220, 38, 38, 0);
+    border-color: #fca5a5;
+  }
+}
+
+.speed-limit-exceeded {
+  animation: speedAlertPulse 1.1s infinite;
+  border: 2.5px solid #ef4444 !important;
+  background: rgba(127, 29, 29, 0.35) !important;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+
+.safe-x {
+  padding-left: max(12px, env(safe-area-inset-left));
+  padding-right: max(12px, env(safe-area-inset-right));
+}
+
+.safe-y {
+  padding-top: max(10px, env(safe-area-inset-top));
+  padding-bottom: max(10px, env(safe-area-inset-bottom));
+}
+
+/* MotoAtlas Road v1.6.0: Waze-style 2.5D Heading-Up Map & Fullscreen Transitions */
+.waze-map-viewport {
+  perspective: 950px;
+  overflow: hidden;
+  background: #0d1624;
+}
+
+.waze-map-rotator {
+  position: absolute;
+  width: 175%;
+  height: 175%;
+  left: -37.5%;
+  top: -37.5%;
+  transition: transform 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+  transform-origin: 50% 58%;
+  will-change: transform;
+}
+
+.waze-counter-rotate {
+  transition: transform 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+@keyframes pulseNavArrow {
+  0%, 100% {
+    filter: drop-shadow(0 0 6px rgba(16, 185, 129, 0.75));
+  }
+  50% {
+    filter: drop-shadow(0 0 14px rgba(52, 211, 153, 0.95));
+  }
+}
+
+.waze-nav-cursor {
+  animation: pulseNavArrow 2.2s infinite ease-in-out;
+}
+
+/* ==========================================================================
+   MotoAtlas Road v1.8.0: Waze Dark Split Map, Expanded TBT & Pure Black Focus
+   ========================================================================== */
+.hud-glass-panel {
+  background: rgba(11, 18, 28, 0.88);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(56, 189, 248, 0.24);
+  box-shadow: 0 10px 28px rgba(2, 6, 23, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+}
+
+.hud-glass-tbt {
+  background: linear-gradient(155deg, rgba(13, 27, 46, 0.94), rgba(18, 43, 70, 0.92));
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(56, 189, 248, 0.34);
+  box-shadow: 0 12px 32px rgba(2, 6, 23, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+/* Waze-style Dark Slate Night Map Tiles (rich dark blue-grey background + crisp bright roads) */
+.hud-night-tiles {
+  background: #131b24 !important;
+}
+.hud-night-tiles .leaflet-tile-pane {
+  filter: invert(100%) hue-rotate(195deg) brightness(86%) contrast(114%) saturate(145%) !important;
+}
+
+/* Impedir zoom nativo de duplo toque no iOS Safari para ativar Foco Ecrã Inteiro instantaneamente */
+.cockpit-touch-zone {
+  touch-action: manipulation;
+  -webkit-touch-callout: none;
+}
+
+/* MotoAtlas Road — Compatibilidade multi-dispositivo (iPhone 7 Plus, ecrãs modernos, notch/Dynamic Island, Android & tablets) */
+.app-dvh-screen {
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+
+.cockpit-dvh-overlay {
+  height: 100vh;
+  height: 100dvh;
+  padding-top: env(safe-area-inset-top);
+  padding-bottom: env(safe-area-inset-bottom);
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
+}
+
+/* Grelha assimétrica 38% / 62% em landscape quando o Modo Mapa Pelotão está ativo */
+@media (orientation: landscape) and (min-width: 560px) {
+  .landscape-map-split-grid {
+    display: grid !important;
+    grid-template-columns: minmax(240px, 38%) minmax(0, 1fr) !important;
+  }
+}
+
+/* Ecrãs landscape muito curtos (ex.: telemóveis modernos com aspecto 20:9 / 21:9 em horizontal) */
+@media (orientation: landscape) and (max-height: 460px) {
+  .cockpit-dvh-overlay {
+    overflow-y: auto;
+  }
+}
+
+/* Ecrãs muito estreitos (<= 360px) */
+@media (max-width: 360px) {
+  .df2-header {
+    border-radius: 0 0 16px 16px;
+  }
+}
+
+/* Subtle top/bottom vignette on the 2.5D map viewport */
+.hud-horizon-glow::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 380;
+  background: linear-gradient(
+    180deg,
+    rgba(10, 17, 26, 0.55) 0%,
+    rgba(10, 17, 26, 0) 18%,
+    rgba(10, 17, 26, 0) 82%,
+    rgba(10, 17, 26, 0.35) 100%
+  );
+}
+
+/* Sun / High-Contrast Daylight Theme overrides when cockpitTheme === 'sun' */
+.cockpit-sun-mode {
+  background: #e2e8f0 !important;
+  color: #0f172a !important;
+}
+
+.cockpit-sun-mode .hud-glass-panel {
+  background: rgba(255, 255, 255, 0.94) !important;
+  border: 1.5px solid #cbd5e1 !important;
+  color: #0f172a !important;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.14) !important;
+}
+
+.cockpit-sun-mode .hud-glass-tbt {
+  background: linear-gradient(135deg, #0f2942, #1e4976) !important;
+  border: 1.5px solid #38bdf8 !important;
+}
+
+.cockpit-sun-mode .hud-horizon-glow::after {
+  background: none;
+}
+
+
+@keyframes radarAlertBlink {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+    box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.75);
+  }
+  50% {
+    opacity: 0.55;
+    transform: scale(1.03);
+    box-shadow: 0 0 0 7px rgba(245, 158, 11, 0);
+  }
+}
+
+.radar-proximity-blink {
+  animation: radarAlertBlink 1s infinite ease-in-out;
+}
