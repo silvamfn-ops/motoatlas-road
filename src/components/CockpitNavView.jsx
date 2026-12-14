@@ -1,5 +1,11 @@
 import React, { useState, useEffect, useRef } from 'react';
-import L from 'leaflet';
+import maplibregl from 'maplibre-gl';
+import {
+  inicializarProtocoloPMTiles,
+  construirEstiloVetorialMapLibre,
+  isPMTilesOfflineAtivo,
+  selecionarArquivoRegiaoParaPosicao,
+} from '../utils/offlineVectorMapService';
 import ManeuverGlyph from './ManeuverGlyph';
 import { getSupabaseClient } from '../lib/supabase';
 import { saveSharedParkedMotoPin } from '../utils/offlineStore';
@@ -138,6 +144,9 @@ export default function CockpitNavView({
   const [viewMode, setViewMode] = useState('cockpit'); // 'cockpit' | 'map'
   const [fullscreenZone, setFullscreenZone] = useState('none'); // 'none' | 'tbt' | 'map'
   const [wazeFollowMode, setWazeFollowMode] = useState(true); // true = Waze Heading-Up 2.5D + look-ahead; false = North-Up 2D overview
+  const [mapPerspectiveMode, setMapPerspectiveMode] = useState(() => localStorage.getItem('ma_road_map_perspective') || 'bird_view'); // 'bird_view' | 'carta_militar'
+  const groupMarkersRef = useRef([]);
+  const activePmtilesFileRef = useRef(null);
   const [cockpitTheme, setCockpitTheme] = useState(() => localStorage.getItem('ma_road_cockpit_theme') || 'hud'); // 'hud' | 'sun'
   const [mapHeadingDeg, setMapHeadingDeg] = useState(0);
   const lastTapTbtRef = useRef(0);
@@ -785,120 +794,214 @@ export default function CockpitNavView({
     }
   }, [gpsPos?.lat, gpsPos?.lon, gpsPos?.heading, currentSpeedKmh, simMode, activeStep?.id]);
 
-  // Inicialização do Mapa Leaflet com comportamento dinâmico tipo Waze + suporte a ecrã inteiro
+  // Persistência da perspetiva do mapa vetorial (Bird View 3D vs Carta Militar)
+  useEffect(() => {
+    localStorage.setItem('ma_road_map_perspective', mapPerspectiveMode);
+  }, [mapPerspectiveMode]);
+
+  // Inicialização do Mapa Vetorial MapLibre GL + PMTiles Offline + Carta Militar
   useEffect(() => {
     if (viewMode !== 'map' || !mapElRef.current) return;
 
-    if (mapInstRef.current) {
-      mapInstRef.current.remove();
-      mapInstRef.current = null;
-    }
+    let cancelled = false;
+    let resizeHandler = null;
 
-    const poly = routeData?.polyline || [];
-    const initialCenter = gpsPos
-      ? [gpsPos.lat, gpsPos.lon]
-      : poly[0] || [38.7223, -9.1393];
+    async function initVectorCockpitMap() {
+      await inicializarProtocoloPMTiles(maplibregl);
+      if (cancelled || !mapElRef.current) return;
 
-    const map = L.map(mapElRef.current, {
-      zoomControl: false,
-      attributionControl: false,
-      doubleClickZoom: false, // Reservado para duplo toque em ecrã inteiro
-    }).setView(initialCenter, 16);
-
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      maxZoom: 19,
-    }).addTo(map);
-
-    if (poly.length >= 2) {
-      // Halo néon ciano/esmeralda estilo cockpit futurista
-      L.polyline(poly, { color: '#0284c7', weight: 14, opacity: 0.28 }).addTo(map);
-      L.polyline(poly, { color: '#0ea5e9', weight: 8, opacity: 0.75 }).addTo(map);
-      L.polyline(poly, { color: '#67e8f9', weight: 3.5, opacity: 0.98 }).addTo(map);
-    }
-
-    stopsProgress.forEach((st, idx) => {
-      if (st.is_via_point) return;
-      const pin = L.divIcon({
-        className: '',
-        html: `<div class="waze-counter-rotate" style="width:26px;height:26px;border-radius:999px;background:#1E466E;color:#fff;border:2px solid #fff;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:800;box-shadow:0 2px 6px rgba(0,0,0,0.45);">${idx + 1}</div>`,
-        iconSize: [26, 26],
-        iconAnchor: [13, 13],
-      });
-      L.marker([st.latitude, st.longitude], { icon: pin })
-        .addTo(map)
-        .bindPopup(`<b>${st.name}</b>`);
-    });
-
-    const groupLayer = L.layerGroup().addTo(map);
-    groupLayerRef.current = groupLayer;
-
-    // Cursor vetorial direcional estilo Waze (aponta sempre na direção da marcha)
-    const motoIcon = L.divIcon({
-      className: '',
-      html: `<div class="waze-nav-cursor" style="width:42px;height:42px;display:flex;align-items:center;justify-content:center;">
-        <svg viewBox="0 0 48 48" width="42" height="42">
-          <circle cx="24" cy="24" r="20" fill="rgba(16,185,129,0.22)" />
-          <path d="M24 6 L39 39 L24 32 L9 39 Z" fill="#10b981" stroke="#ffffff" stroke-width="3" stroke-linejoin="round" />
-        </svg>
-      </div>`,
-      iconSize: [42, 42],
-      iconAnchor: [21, 21],
-    });
-    motoMarkerRef.current = L.marker(initialCenter, { icon: motoIcon, zIndexOffset: 600 })
-      .addTo(map)
-      .bindPopup(`<b>🏍️ ${myDisplayName} (Tu)</b>`);
-
-    mapInstRef.current = map;
-
-    const handleResize = () => {
-      setTimeout(() => {
-        mapInstRef.current?.invalidateSize();
-      }, 150);
-    };
-    window.addEventListener('resize', handleResize);
-    window.addEventListener('orientationchange', handleResize);
-    handleResize();
-
-    return () => {
-      window.removeEventListener('resize', handleResize);
-      window.removeEventListener('orientationchange', handleResize);
       if (mapInstRef.current) {
         mapInstRef.current.remove();
         mapInstRef.current = null;
       }
-      groupLayerRef.current = null;
-    };
-  }, [viewMode, routeData]);
+      groupMarkersRef.current = [];
 
-  // Recalcula tamanho do mapa sempre que entra ou sai de Ecrã Inteiro
+      const poly = routeData?.polyline || [];
+      const initialLat = gpsPos?.lat ?? poly[0]?.[0] ?? 38.7223;
+      const initialLon = gpsPos?.lon ?? poly[0]?.[1] ?? -9.1393;
+
+      const usarOffline = isPMTilesOfflineAtivo();
+      const arquivoRegiao = usarOffline
+        ? selecionarArquivoRegiaoParaPosicao(initialLat, initialLon)
+        : 'iberia.pmtiles';
+      activePmtilesFileRef.current = arquivoRegiao;
+
+      const isCartaMilitar = mapPerspectiveMode === 'carta_militar';
+      const modoClaro = cockpitTheme === 'sun';
+      const style = construirEstiloVetorialMapLibre(
+        modoClaro,
+        usarOffline,
+        arquivoRegiao || 'iberia.pmtiles',
+        !isCartaMilitar,
+        isCartaMilitar ? 'carta_militar' : modoClaro ? 'dia' : 'noite',
+        mapPerspectiveMode
+      );
+
+      const map = new maplibregl.Map({
+        container: mapElRef.current,
+        style,
+        center: [initialLon, initialLat],
+        zoom: 16,
+        pitch: isCartaMilitar ? 0 : wazeFollowMode ? 52 : 0,
+        bearing: wazeFollowMode ? mapHeadingDeg : 0,
+        attributionControl: false,
+        doubleClickZoom: false, // Reservado para duplo toque em ecrã inteiro
+      });
+
+      map.on('load', () => {
+        if (cancelled) return;
+
+        // Traçado luminoso da etapa (GeoJSON LineString em 3 camadas néon)
+        if (poly.length >= 2) {
+          const coordsLngLat = poly.map(([lat, lon]) => [lon, lat]);
+          map.addSource('stage-route-src', {
+            type: 'geojson',
+            data: {
+              type: 'Feature',
+              geometry: {
+                type: 'LineString',
+                coordinates: coordsLngLat,
+              },
+            },
+          });
+
+          map.addLayer({
+            id: 'stage-route-glow',
+            type: 'line',
+            source: 'stage-route-src',
+            layout: { 'line-cap': 'round', 'line-join': 'round' },
+            paint: {
+              'line-color': isCartaMilitar ? '#b45309' : '#0284c7',
+              'line-width': 15,
+              'line-opacity': 0.3,
+            },
+          });
+
+          map.addLayer({
+            id: 'stage-route-mid',
+            type: 'line',
+            source: 'stage-route-src',
+            layout: { 'line-cap': 'round', 'line-join': 'round' },
+            paint: {
+              'line-color': isCartaMilitar ? '#ea580c' : '#0ea5e9',
+              'line-width': 8,
+              'line-opacity': 0.82,
+            },
+          });
+
+          map.addLayer({
+            id: 'stage-route-core',
+            type: 'line',
+            source: 'stage-route-src',
+            layout: { 'line-cap': 'round', 'line-join': 'round' },
+            paint: {
+              'line-color': isCartaMilitar ? '#fef08a' : '#67e8f9',
+              'line-width': 3.5,
+              'line-opacity': 0.98,
+            },
+          });
+        }
+
+        // Paragens numeradas do roteiro
+        stopsProgress.forEach((st, idx) => {
+          if (st.is_via_point) return;
+          const pinEl = document.createElement('div');
+          pinEl.innerHTML = `<div style="width:26px;height:26px;border-radius:999px;background:#1E466E;color:#fff;border:2px solid #fff;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:800;box-shadow:0 2px 6px rgba(0,0,0,0.45);">${idx + 1}</div>`;
+          new maplibregl.Marker({ element: pinEl })
+            .setLngLat([st.longitude, st.latitude])
+            .setPopup(new maplibregl.Popup({ offset: 14 }).setHTML(`<b>${st.name}</b>`))
+            .addTo(map);
+        });
+
+        // Cursor vetorial direcional da própria mota
+        const motoEl = document.createElement('div');
+        motoEl.innerHTML = `<div class="waze-nav-cursor" style="width:42px;height:42px;display:flex;align-items:center;justify-content:center;">
+          <svg viewBox="0 0 48 48" width="42" height="42">
+            <circle cx="24" cy="24" r="20" fill="rgba(16,185,129,0.24)" />
+            <path d="M24 6 L39 39 L24 32 L9 39 Z" fill="#10b981" stroke="#ffffff" stroke-width="3" stroke-linejoin="round" />
+          </svg>
+        </div>`;
+
+        motoMarkerRef.current = new maplibregl.Marker({
+          element: motoEl,
+          rotationAlignment: 'map',
+          pitchAlignment: 'map',
+        })
+          .setLngLat([initialLon, initialLat])
+          .setRotation(mapHeadingDeg)
+          .addTo(map);
+      });
+
+      mapInstRef.current = map;
+
+      resizeHandler = () => {
+        setTimeout(() => {
+          mapInstRef.current?.resize();
+        }, 150);
+      };
+      window.addEventListener('resize', resizeHandler);
+      window.addEventListener('orientationchange', resizeHandler);
+      resizeHandler();
+    }
+
+    initVectorCockpitMap();
+
+    return () => {
+      cancelled = true;
+      if (resizeHandler) {
+        window.removeEventListener('resize', resizeHandler);
+        window.removeEventListener('orientationchange', resizeHandler);
+      }
+      groupMarkersRef.current.forEach((m) => m.remove());
+      groupMarkersRef.current = [];
+      if (mapInstRef.current) {
+        mapInstRef.current.remove();
+        mapInstRef.current = null;
+      }
+      motoMarkerRef.current = null;
+    };
+  }, [viewMode, routeData, cockpitTheme, mapPerspectiveMode]);
+
+  // Recalcula viewport WebGL sempre que entra ou sai de Ecrã Inteiro
   useEffect(() => {
     if (viewMode === 'map' && mapInstRef.current) {
       const t = setTimeout(() => {
-        mapInstRef.current?.invalidateSize();
+        mapInstRef.current?.resize();
       }, 160);
       return () => clearTimeout(t);
     }
   }, [fullscreenZone, viewMode]);
 
-  // Câmara dinâmica tipo Waze: zoom adaptativo à velocidade + deslocamento para a frente (look-ahead)
+  // Câmara nativa 2.5D MapLibre GL: pitch, bearing, zoom adaptativo e look-ahead
   useEffect(() => {
-    if (viewMode !== 'map' || !mapInstRef.current || !motoMarkerRef.current || !gpsPos) return;
+    if (viewMode !== 'map' || !mapInstRef.current || !gpsPos) return;
     const map = mapInstRef.current;
-    motoMarkerRef.current.setLatLng([gpsPos.lat, gpsPos.lon]);
+
+    if (motoMarkerRef.current) {
+      motoMarkerRef.current.setLngLat([gpsPos.lon, gpsPos.lat]);
+      if (typeof motoMarkerRef.current.setRotation === 'function') {
+        motoMarkerRef.current.setRotation(mapHeadingDeg);
+      }
+    }
+
+    const isCartaMilitar = mapPerspectiveMode === 'carta_militar';
 
     if (!wazeFollowMode) {
-      map.panTo([gpsPos.lat, gpsPos.lon], { animate: true, duration: 0.45 });
+      map.easeTo({
+        center: [gpsPos.lon, gpsPos.lat],
+        bearing: 0,
+        pitch: 0,
+        duration: 450,
+      });
       return;
     }
 
-    // Zoom dinâmico conforme velocidade atual (mais perto em cidade/rotundas, mais aberto em estrada rápida)
     let targetZoom = 16;
-    if (currentSpeedKmh >= 105) targetZoom = 14;
-    else if (currentSpeedKmh >= 75) targetZoom = 15;
+    if (currentSpeedKmh >= 105) targetZoom = 14.2;
+    else if (currentSpeedKmh >= 75) targetZoom = 15.1;
     else if (currentSpeedKmh >= 40) targetZoom = 16;
-    else targetZoom = 17;
+    else targetZoom = 16.8;
 
-    // Look-ahead: projeta o centro da câmara ~140m a ~380m à frente da mota segundo o rumo atual
     const lookAheadMeters = currentSpeedKmh >= 85 ? 360 : currentSpeedKmh >= 45 ? 210 : 110;
     const rad = (mapHeadingDeg * Math.PI) / 180;
     const dLat = (lookAheadMeters * Math.cos(rad)) / 111320;
@@ -906,54 +1009,60 @@ export default function CockpitNavView({
       (lookAheadMeters * Math.sin(rad)) /
       (111320 * Math.max(0.2, Math.cos((gpsPos.lat * Math.PI) / 180)));
 
-    const aheadCenter = [gpsPos.lat + dLat, gpsPos.lon + dLon];
-    if (Math.abs(map.getZoom() - targetZoom) >= 1) {
-      map.setView(aheadCenter, targetZoom, { animate: true, duration: 0.65 });
-    } else {
-      map.panTo(aheadCenter, { animate: true, duration: 0.55 });
-    }
-  }, [gpsPos?.lat, gpsPos?.lon, currentSpeedKmh, mapHeadingDeg, wazeFollowMode, viewMode]);
+    map.easeTo({
+      center: [gpsPos.lon + dLon, gpsPos.lat + dLat],
+      zoom: targetZoom,
+      bearing: mapHeadingDeg,
+      pitch: isCartaMilitar ? 0 : 52,
+      duration: 550,
+    });
+  }, [gpsPos?.lat, gpsPos?.lon, currentSpeedKmh, mapHeadingDeg, wazeFollowMode, viewMode, mapPerspectiveMode]);
 
+  // Marcadores do Pelotão em tempo real no mapa vetorial
   useEffect(() => {
-    if (viewMode !== 'map' || !groupLayerRef.current) return;
-    const layer = groupLayerRef.current;
-    layer.clearLayers();
+    if (viewMode !== 'map' || !mapInstRef.current) return;
+    const map = mapInstRef.current;
+
+    groupMarkersRef.current.forEach((m) => m.remove());
+    groupMarkersRef.current = [];
 
     ridersWithDistance.forEach((rider) => {
       const initials = getInitials(rider.displayName);
       const distLabel =
         rider.distanceMeters != null ? formatRemainingKm(rider.distanceMeters) : '';
-      const riderIcon = L.divIcon({
-        className: '',
-        html: `<div class="waze-counter-rotate" style="transform: rotate(${
-          wazeFollowMode ? mapHeadingDeg : 0
-        }deg); display:flex;flex-direction:column;align-items:center;opacity:${rider.isStale ? '0.68' : '1'};">
-          <div style="width:32px;height:32px;border-radius:999px;background:${rider.color};color:#fff;border:${
-          rider.isStale ? '2px dashed #fbbf24' : '2.5px solid #fff'
-        };display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:900;box-shadow:0 3px 10px rgba(0,0,0,0.45);">${initials}</div>
-          <div style="margin-top:2px;background:rgba(9,18,29,0.92);color:${
-            rider.isStale ? '#fcd34d' : '#fff'
-          };padding:1px 5px;border-radius:6px;font-size:9.5px;font-weight:800;white-space:nowrap;border:1px solid rgba(255,255,255,0.2);">${
-          rider.displayName.split(' ')[0]
-        } · ${rider.speedKmh}km/h · ${rider.freshnessText}</div>
-        </div>`,
-        iconSize: [96, 48],
-        iconAnchor: [48, 16],
-      });
 
-      L.marker([rider.lat, rider.lon], { icon: riderIcon, zIndexOffset: rider.isStale ? 300 : 400 })
-        .addTo(layer)
-        .bindPopup(
-          `<div style="font-size:12px;">
-            <b>🏍️ ${rider.displayName}</b>
-            ${rider.bikeLabel ? `<br/><span style="color:#475569;">${rider.bikeLabel}</span>` : ''}
-            <br/>Velocidade: <b>${rider.speedKmh} km/h</b>
-            <br/>Sinal GPS: <b style="color:${rider.isStale ? '#d97706' : '#059669'};">${rider.freshnessText}${
-            rider.isStale ? ' (sem rede)' : ''
-          }</b>
-            ${distLabel ? `<br/>Distância a ti: <b>${distLabel}</b>` : ''}
-          </div>`
-        );
+      const riderEl = document.createElement('div');
+      riderEl.innerHTML = `<div style="display:flex;flex-direction:column;align-items:center;opacity:${
+        rider.isStale ? '0.68' : '1'
+      };">
+        <div style="width:32px;height:32px;border-radius:999px;background:${rider.color};color:#fff;border:${
+        rider.isStale ? '2px dashed #fbbf24' : '2.5px solid #fff'
+      };display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:900;box-shadow:0 3px 10px rgba(0,0,0,0.45);">${initials}</div>
+        <div style="margin-top:2px;background:rgba(9,18,29,0.92);color:${
+          rider.isStale ? '#fcd34d' : '#fff'
+        };padding:1px 5px;border-radius:6px;font-size:9.5px;font-weight:800;white-space:nowrap;border:1px solid rgba(255,255,255,0.2);">${
+        rider.displayName.split(' ')[0]
+      } · ${rider.speedKmh}km/h · ${rider.freshnessText}</div>
+      </div>`;
+
+      const marker = new maplibregl.Marker({ element: riderEl })
+        .setLngLat([rider.lon, rider.lat])
+        .setPopup(
+          new maplibregl.Popup({ offset: 16 }).setHTML(
+            `<div style="font-size:12px;color:#0f172a;">
+              <b>🏍️ ${rider.displayName}</b>
+              ${rider.bikeLabel ? `<br/><span style="color:#475569;">${rider.bikeLabel}</span>` : ''}
+              <br/>Velocidade: <b>${rider.speedKmh} km/h</b>
+              <br/>Sinal GPS: <b style="color:${rider.isStale ? '#d97706' : '#059669'};">${rider.freshnessText}${
+              rider.isStale ? ' (sem rede)' : ''
+            }</b>
+              ${distLabel ? `<br/>Distância a ti: <b>${distLabel}</b>` : ''}
+            </div>`
+          )
+        )
+        .addTo(map);
+
+      groupMarkersRef.current.push(marker);
     });
   }, [ridersWithDistance, viewMode]);
 
@@ -1069,15 +1178,31 @@ export default function CockpitNavView({
     if (!mapInstRef.current) return;
     const pts = [];
     if (gpsPos && typeof gpsPos.lat === 'number') {
-      pts.push([gpsPos.lat, gpsPos.lon]);
+      pts.push([gpsPos.lon, gpsPos.lat]);
     }
     ridersWithDistance.forEach((r) => {
-      pts.push([r.lat, r.lon]);
+      pts.push([r.lon, r.lat]);
     });
     if (pts.length >= 2) {
-      mapInstRef.current.fitBounds(L.latLngBounds(pts), { padding: [50, 50], maxZoom: 16 });
+      const bounds = pts.reduce(
+        (b, coord) => b.extend(coord),
+        new maplibregl.LngLatBounds(pts[0], pts[0])
+      );
+      mapInstRef.current.fitBounds(bounds, {
+        padding: 60,
+        maxZoom: 16,
+        pitch: 0,
+        bearing: 0,
+        duration: 600,
+      });
     } else if (pts.length === 1) {
-      mapInstRef.current.setView(pts[0], 15, { animate: true });
+      mapInstRef.current.easeTo({
+        center: pts[0],
+        zoom: 15,
+        pitch: 0,
+        bearing: 0,
+        duration: 500,
+      });
     }
   }
 
@@ -1616,14 +1741,7 @@ export default function CockpitNavView({
             }`}
           >
             {/* Contentor do mapa com rotação dinâmica Waze Heading-Up + ligeira inclinação 2.5D */}
-            <div
-              className="waze-map-rotator"
-              style={{
-                transform: wazeFollowMode
-                  ? `rotateX(22deg) rotateZ(${-mapHeadingDeg}deg)`
-                  : 'rotateX(0deg) rotateZ(0deg)',
-              }}
-            >
+            <div className="absolute inset-0 w-full h-full">
               <div ref={mapElRef} className="w-full h-full" />
             </div>
 
@@ -1690,13 +1808,29 @@ export default function CockpitNavView({
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
+                    setMapPerspectiveMode((prev) =>
+                      prev === 'carta_militar' ? 'bird_view' : 'carta_militar'
+                    );
+                  }}
+                  className="px-2 py-1 rounded-lg text-[10.5px] font-extrabold text-white"
+                  style={{
+                    background: mapPerspectiveMode === 'carta_militar' ? '#b45309' : '#334155',
+                  }}
+                  title="Alternar entre Carta Militar Topográfica (curvas de nível) e Mapa Vetorial 3D"
+                >
+                  {mapPerspectiveMode === 'carta_militar' ? '⛰️ Militar' : '🗺️ Vetor'}
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
                     setWazeFollowMode((v) => !v);
                   }}
                   className="px-2 py-1 rounded-lg text-[10.5px] font-extrabold text-white"
                   style={{ background: wazeFollowMode ? '#0284c7' : '#334155' }}
                   title="Alternar entre Rumo Waze 3D (Heading-Up) e Norte 2D"
                 >
-                  {wazeFollowMode ? '🧭 3D' : '🗺️ N'}
+                  {wazeFollowMode ? '🧭 3D' : '⬆️ N'}
                 </button>
                 <button
                   type="button"

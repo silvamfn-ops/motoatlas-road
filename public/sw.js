@@ -1,5 +1,5 @@
-const CACHE_NAME = 'motoatlas-road-shell-v1.8.1';
-const TILES_CACHE_NAME = 'motoatlas-road-tiles-v1';
+const CACHE_NAME = 'motoatlas-road-shell-v2.0.0';
+const TILES_CACHE_NAME = 'motoatlas-road-tiles-v2';
 const APP_SHELL = [
   './',
   './index.html',
@@ -35,8 +35,12 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return;
   const url = new URL(request.url);
 
-  // Cache-first with background refresh for OpenStreetMap map tiles (corridor offline & tunnels)
-  if (url.hostname.endsWith('tile.openstreetmap.org')) {
+  // Cache-first for OpenFreeMap glyphs/vector tiles & OpenTopoMap Carta Militar raster tiles
+  if (
+    url.hostname.endsWith('tile.openstreetmap.org') ||
+    url.hostname.endsWith('tile.opentopomap.org') ||
+    url.hostname.includes('openfreemap.org')
+  ) {
     event.respondWith(
       caches.open(TILES_CACHE_NAME).then(async (cache) => {
         const cached = await cache.match(request);

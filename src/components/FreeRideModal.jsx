@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import L from 'leaflet';
+import maplibregl from 'maplibre-gl';
 import {
   searchPlacesNominatim,
   buildTurnByTurnRouteFromWaypoints,
@@ -7,6 +7,10 @@ import {
   haversineMeters,
 } from '../utils/turnByTurnEngine';
 import { loadFreeRideRecents, saveFreeRideRecent } from '../utils/offlineStore';
+import {
+  inicializarProtocoloPMTiles,
+  construirEstiloMapaVetorial,
+} from '../utils/offlineVectorMapService';
 
 export default function FreeRideModal({ onClose, onStartFreeRide }) {
   const [tab, setTab] = useState('search'); // 'search' | 'map'
@@ -51,65 +55,74 @@ export default function FreeRideModal({ onClose, onStartFreeRide }) {
     );
   }, []);
 
-  // Mapa interativo para escolher destino com um toque
+  // Mapa vetorial MapLibre GL + PMTiles offline para escolher destino com um toque
   useEffect(() => {
     if (tab !== 'map' || !mapContainerRef.current) return;
 
-    if (mapInstRef.current) {
-      mapInstRef.current.remove();
-      mapInstRef.current = null;
-    }
+    let cancelled = false;
 
-    const center = myGps ? [myGps.lat, myGps.lon] : [38.7223, -9.1393];
-    const map = L.map(mapContainerRef.current, {
-      zoomControl: true,
-      attributionControl: false,
-    }).setView(center, myGps ? 13 : 7);
+    async function initPickerMap() {
+      const regioes = await inicializarProtocoloPMTiles(maplibregl);
+      if (cancelled || !mapContainerRef.current) return;
 
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      maxZoom: 19,
-    }).addTo(map);
-
-    if (myGps) {
-      const originPin = L.divIcon({
-        className: '',
-        html: `<div style="width:22px;height:22px;border-radius:999px;background:#10b981;border:3px solid #fff;box-shadow:0 0 0 5px rgba(16,185,129,0.3);"></div>`,
-        iconSize: [22, 22],
-        iconAnchor: [11, 11],
-      });
-      L.marker([myGps.lat, myGps.lon], { icon: originPin })
-        .addTo(map)
-        .bindPopup('<b>A tua posição atual</b>');
-    }
-
-    map.on('click', (e) => {
-      const { lat, lng } = e.latlng;
-      const destObj = {
-        id: `map-${lat.toFixed(5)}-${lng.toFixed(5)}`,
-        name: `Ponto no Mapa (${lat.toFixed(4)}, ${lng.toFixed(4)})`,
-        subtitle: 'Destino selecionado no mapa',
-        lat,
-        lon: lng,
-      };
-      setPickedMapDest(destObj);
-
-      if (destMarkerRef.current) {
-        destMarkerRef.current.setLatLng([lat, lng]);
-      } else {
-        const destPin = L.divIcon({
-          className: '',
-          html: `<div style="width:26px;height:26px;border-radius:999px;background:#dc2626;color:#fff;border:3px solid #fff;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:900;box-shadow:0 3px 8px rgba(0,0,0,0.4);">🏁</div>`,
-          iconSize: [26, 26],
-          iconAnchor: [13, 13],
-        });
-        destMarkerRef.current = L.marker([lat, lng], { icon: destPin }).addTo(map);
+      if (mapInstRef.current) {
+        mapInstRef.current.remove();
+        mapInstRef.current = null;
       }
-    });
 
-    mapInstRef.current = map;
-    setTimeout(() => map.invalidateSize(), 150);
+      const centerLngLat = myGps ? [myGps.lon, myGps.lat] : [-9.1393, 38.7223];
+      const style = construirEstiloMapaVetorial({
+        modoTema: 'dark',
+        regioesOffline: regioes,
+      });
+
+      const map = new maplibregl.Map({
+        container: mapContainerRef.current,
+        style,
+        center: centerLngLat,
+        zoom: myGps ? 12.5 : 6.5,
+        attributionControl: false,
+      });
+
+      map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
+
+      if (myGps) {
+        const originEl = document.createElement('div');
+        originEl.innerHTML = `<div style="width:20px;height:20px;border-radius:999px;background:#10b981;border:3px solid #fff;box-shadow:0 0 0 5px rgba(16,185,129,0.3);"></div>`;
+        new maplibregl.Marker({ element: originEl })
+          .setLngLat([myGps.lon, myGps.lat])
+          .addTo(map);
+      }
+
+      map.on('click', (e) => {
+        const { lat, lng } = e.lngLat;
+        const destObj = {
+          id: `map-${lat.toFixed(5)}-${lng.toFixed(5)}`,
+          name: `Ponto no Mapa (${lat.toFixed(4)}, ${lng.toFixed(4)})`,
+          subtitle: 'Destino selecionado no mapa',
+          lat,
+          lon: lng,
+        };
+        setPickedMapDest(destObj);
+
+        if (destMarkerRef.current) {
+          destMarkerRef.current.setLngLat([lng, lat]);
+        } else {
+          const destEl = document.createElement('div');
+          destEl.innerHTML = `<div style="width:26px;height:26px;border-radius:999px;background:#dc2626;color:#fff;border:3px solid #fff;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:900;box-shadow:0 3px 8px rgba(0,0,0,0.4);">🏁</div>`;
+          destMarkerRef.current = new maplibregl.Marker({ element: destEl })
+            .setLngLat([lng, lat])
+            .addTo(map);
+        }
+      });
+
+      mapInstRef.current = map;
+    }
+
+    initPickerMap();
 
     return () => {
+      cancelled = true;
       if (mapInstRef.current) {
         mapInstRef.current.remove();
         mapInstRef.current = null;
@@ -171,201 +184,199 @@ export default function FreeRideModal({ onClose, onStartFreeRide }) {
       ];
 
       const routeData = await buildTurnByTurnRouteFromWaypoints(waypoints, syntheticStage);
-      saveFreeRideRecent(dest);
-      setRecents(loadFreeRideRecents());
+      const updatedRecents = saveFreeRideRecent(dest);
+      setRecents(updatedRecents);
       onStartFreeRide(syntheticStage, routeData);
     } catch (err) {
-      alert('Não foi possível calcular o trajeto: ' + err.message);
+      alert(err.message || 'Não foi possível calcular a rota para este destino.');
     } finally {
       setCalculating(false);
     }
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 bg-black/75 backdrop-blur-sm">
-      <div className="df-card w-full max-w-xl max-h-[92vh] flex flex-col overflow-hidden">
+    <div className="fixed inset-0 z-[1300] bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+      <div className="w-full max-w-lg rounded-t-3xl sm:rounded-3xl bg-[#0f1926] border border-[var(--line-strong)] text-white shadow-2xl overflow-hidden flex flex-col max-h-[92dvh]">
         {/* Cabeçalho */}
-        <div
-          className="px-4 py-3 flex items-center justify-between gap-2 shrink-0"
-          style={{
-            background: 'linear-gradient(135deg, #11253c, #1e4466)',
-            borderBottom: '1px solid rgba(255,255,255,0.14)',
-          }}
-        >
+        <div className="px-5 py-4 bg-gradient-to-r from-[#10243a] to-[#1a3a5c] border-b border-white/10 flex items-center justify-between">
           <div>
-            <h2 className="text-base font-extrabold text-white m-0">
-              ⚡ Giro Livre — Destino Rápido
-            </h2>
-            <div className="text-[11px] text-sky-200">
-              {gpsStatus === 'ready' && myGps
-                ? `📡 Origem GPS pronta (${myGps.lat.toFixed(4)}, ${myGps.lon.toFixed(4)})`
-                : gpsStatus === 'locating'
-                ? '⏳ A obter posição GPS atual...'
-                : `⚠️ ${gpsErrText}`}
+            <div className="text-[11px] font-black uppercase tracking-widest text-amber-300">
+              ⚡ Navegação Rápida
             </div>
+            <h2 className="text-lg font-black">Giro Livre — Para onde vamos?</h2>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="px-3 py-1.5 rounded-xl text-xs font-bold bg-white/15 text-white"
+            className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center font-black"
           >
-            Fechar
+            ✕
           </button>
         </div>
 
-        {/* Separadores: Pesquisar Morada vs. Tocar no Mapa */}
-        <div className="px-4 pt-3 flex items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() => setTab('search')}
-            className="flex-1 py-2 rounded-xl text-xs font-extrabold transition"
-            style={
-              tab === 'search'
-                ? { background: '#1E466E', color: '#fff' }
-                : { background: 'var(--surface-2)', color: 'var(--muted)' }
-            }
-          >
-            🔍 Pesquisar Morada / Local
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab('map')}
-            className="flex-1 py-2 rounded-xl text-xs font-extrabold transition"
-            style={
-              tab === 'map'
-                ? { background: '#1E466E', color: '#fff' }
-                : { background: 'var(--surface-2)', color: 'var(--muted)' }
-            }
-          >
-            🗺️ Marcar no Mapa
-          </button>
+        {/* Estado GPS */}
+        <div className="px-5 py-2.5 bg-[#0b131e] border-b border-white/10 flex items-center justify-between text-xs">
+          {gpsStatus === 'locating' && (
+            <span className="text-sky-300 font-semibold animate-pulse">
+              🛰️ A obter localização GPS atual...
+            </span>
+          )}
+          {gpsStatus === 'ready' && myGps && (
+            <span className="text-emerald-400 font-bold">
+              🛰️ GPS pronto ({myGps.lat.toFixed(4)}, {myGps.lon.toFixed(4)})
+            </span>
+          )}
+          {gpsStatus === 'error' && (
+            <span className="text-rose-400 font-bold">⚠️ {gpsErrText}</span>
+          )}
+
+          {/* Seletor Pesquisa vs Toque no Mapa */}
+          <div className="inline-flex rounded-xl bg-white/5 p-0.5 border border-white/10">
+            <button
+              type="button"
+              onClick={() => setTab('search')}
+              className={`px-2.5 py-1 rounded-lg font-bold transition ${
+                tab === 'search' ? 'bg-sky-600 text-white' : 'text-slate-300'
+              }`}
+            >
+              🔍 Morada
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('map')}
+              className={`px-2.5 py-1 rounded-lg font-bold transition ${
+                tab === 'map' ? 'bg-sky-600 text-white' : 'text-slate-300'
+              }`}
+            >
+              🗺️ Mapa
+            </button>
+          </div>
         </div>
 
         {/* Conteúdo */}
-        <div className="flex-1 overflow-y-auto p-4 space-y-3">
-          {tab === 'search' ? (
-            <>
-              <form onSubmit={handleSearchSubmit} className="flex gap-2">
-                <input
-                  type="text"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Morada, restaurante, vila ou lat, lon..."
-                  className="df-input flex-1 px-3.5 py-2.5 text-sm"
-                  autoFocus
-                />
-                <button
-                  type="submit"
-                  disabled={searching || !query.trim()}
-                  className="px-4 py-2.5 rounded-xl text-xs font-extrabold text-white shrink-0 disabled:opacity-50"
-                  style={{ background: '#059669' }}
-                >
-                  {searching ? '⏳' : 'Procurar'}
-                </button>
-              </form>
+        {tab === 'search' ? (
+          <div className="p-5 overflow-y-auto space-y-4 flex-1">
+            <form onSubmit={handleSearchSubmit} className="flex gap-2">
+              <input
+                type="text"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Ex: Cabo da Roca, Serra da Estrela, Café..."
+                className="flex-1 rounded-xl bg-[#162334] border border-white/15 px-3.5 py-3 text-sm text-white placeholder-slate-400 focus:outline-none focus:border-sky-400"
+              />
+              <button
+                type="submit"
+                disabled={searching}
+                className="px-4 py-3 rounded-xl bg-sky-600 hover:bg-sky-500 font-black text-sm shrink-0 disabled:opacity-50"
+              >
+                {searching ? '...' : 'Procurar'}
+              </button>
+            </form>
 
-              {searchError && (
-                <div className="text-xs font-semibold text-amber-400">{searchError}</div>
-              )}
+            {searchError && (
+              <div className="rounded-xl bg-amber-500/15 border border-amber-400/30 p-3 text-xs text-amber-200">
+                {searchError}
+              </div>
+            )}
 
-              {/* Resultados da Pesquisa */}
-              {results.length > 0 && (
-                <div className="space-y-2">
-                  <div className="text-[11px] font-extrabold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
-                    Resultados
-                  </div>
-                  {results.map((item) => {
-                    const straightDist =
-                      myGps ? haversineMeters(myGps.lat, myGps.lon, item.lat, item.lon) : null;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        disabled={calculating || !myGps}
-                        onClick={() => handleLaunchDestination(item)}
-                        className="w-full text-left p-3 rounded-xl flex items-center justify-between gap-2 transition hover:opacity-95 disabled:opacity-50"
-                        style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}
-                      >
-                        <div className="min-w-0">
-                          <div className="text-sm font-bold truncate">{item.name}</div>
-                          {item.subtitle && (
-                            <div className="text-xs truncate" style={{ color: 'var(--muted)' }}>
-                              {item.subtitle}
-                            </div>
-                          )}
-                        </div>
-                        <div className="text-right shrink-0">
-                          {straightDist != null && (
-                            <div className="text-xs font-bold text-sky-400">
-                              ~{formatRemainingKm(straightDist)}
-                            </div>
-                          )}
-                          <span className="inline-block mt-0.5 px-2.5 py-1 rounded-lg text-[11px] font-extrabold bg-emerald-600 text-white">
-                            {calculating ? '⏳' : '🧭 Ir'}
-                          </span>
-                        </div>
-                      </button>
-                    );
-                  })}
+            {/* Resultados da Pesquisa */}
+            {results.length > 0 && (
+              <div className="space-y-2">
+                <div className="text-[11px] font-black uppercase tracking-wider text-slate-400">
+                  Resultados Encontrados
                 </div>
-              )}
-
-              {/* Destinos Recentes */}
-              {recents.length > 0 && (
-                <div className="space-y-2 pt-1">
-                  <div className="text-[11px] font-extrabold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
-                    Destinos Recentes
-                  </div>
-                  {recents.map((item) => (
+                {results.map((item) => {
+                  const distKm = myGps
+                    ? haversineMeters(myGps.lat, myGps.lon, item.lat, item.lon) / 1000
+                    : null;
+                  return (
                     <button
                       key={item.id}
                       type="button"
-                      disabled={calculating || !myGps}
+                      disabled={calculating}
                       onClick={() => handleLaunchDestination(item)}
-                      className="w-full text-left px-3 py-2.5 rounded-xl flex items-center justify-between gap-2 disabled:opacity-50"
-                      style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}
+                      className="w-full text-left rounded-2xl bg-[#162334] hover:bg-[#1f3148] border border-white/10 p-3.5 transition flex items-center justify-between gap-3"
                     >
                       <div className="min-w-0">
-                        <div className="text-xs font-bold truncate">🕒 {item.name}</div>
-                        {item.subtitle && (
-                          <div className="text-[11px] truncate" style={{ color: 'var(--muted)' }}>
-                            {item.subtitle}
+                        <div className="font-black text-sm text-white truncate">{item.name}</div>
+                        <div className="text-xs text-slate-400 truncate mt-0.5">{item.subtitle}</div>
+                      </div>
+                      <div className="shrink-0 text-right">
+                        {distKm != null && (
+                          <div className="text-xs font-black text-amber-300">
+                            ~{formatRemainingKm(distKm)}
                           </div>
                         )}
+                        <div className="mt-1 inline-block px-2.5 py-1 rounded-lg bg-emerald-600 text-[11px] font-black">
+                          Ir →
+                        </div>
                       </div>
-                      <span className="px-2.5 py-1 rounded-lg text-[11px] font-extrabold bg-emerald-700 text-white shrink-0">
-                        🧭 Ir
-                      </span>
                     </button>
-                  ))}
-                </div>
-              )}
-            </>
-          ) : (
-            <div className="space-y-3">
-              <div className="text-xs" style={{ color: 'var(--muted)' }}>
-                Toca diretamente no mapa no ponto exato para onde queres navegar:
+                  );
+                })}
               </div>
-              <div className="w-full h-56 landscape:h-40 rounded-2xl overflow-hidden border border-slate-700">
-                <div ref={mapContainerRef} className="w-full h-full" />
-              </div>
+            )}
 
-              {pickedMapDest && (
-                <button
-                  type="button"
-                  disabled={calculating || !myGps}
-                  onClick={() => handleLaunchDestination(pickedMapDest)}
-                  className="w-full py-3 rounded-2xl text-sm font-black text-white shadow-lg disabled:opacity-50"
-                  style={{ background: 'linear-gradient(135deg, #059669, #047857)' }}
-                >
-                  {calculating
-                    ? '⏳ A calcular rota Turn-by-Turn...'
-                    : `🧭 Iniciar Navegação para ${pickedMapDest.name}`}
-                </button>
-              )}
+            {/* Destinos Recentes */}
+            {results.length === 0 && recents.length > 0 && (
+              <div className="space-y-2">
+                <div className="text-[11px] font-black uppercase tracking-wider text-slate-400">
+                  Destinos Recentes
+                </div>
+                {recents.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    disabled={calculating}
+                    onClick={() => handleLaunchDestination(item)}
+                    className="w-full text-left rounded-2xl bg-[#162334]/70 hover:bg-[#1f3148] border border-white/10 p-3 transition flex items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-bold text-sm text-white truncate">🕒 {item.name}</div>
+                      <div className="text-[11px] text-slate-400 truncate">{item.subtitle}</div>
+                    </div>
+                    <span className="px-2.5 py-1 rounded-lg bg-sky-600/80 text-[11px] font-black shrink-0">
+                      Arrancar
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {calculating && (
+              <div className="rounded-xl bg-sky-500/20 border border-sky-400/40 p-3 text-center text-xs font-bold text-sky-200 animate-pulse">
+                🧭 A calcular melhor percurso Turn-by-Turn...
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="flex-1 flex flex-col">
+            <div className="px-5 py-2 bg-[#132030] text-xs text-slate-300">
+              👆 Toca num ponto do mapa vetorial (online ou PMTiles offline) para marcar o destino.
             </div>
-          )}
-        </div>
+            <div ref={mapContainerRef} className="w-full h-[320px] bg-[#0b131e]" />
+            <div className="p-4 bg-[#0f1926] border-t border-white/10 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-xs font-black text-white truncate">
+                  {pickedMapDest ? pickedMapDest.name : 'Nenhum ponto selecionado'}
+                </div>
+                <div className="text-[11px] text-slate-400">
+                  {pickedMapDest
+                    ? 'Pronto para iniciar navegação'
+                    : 'Toca diretamente na estrada ou local pretendido'}
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={!pickedMapDest || calculating}
+                onClick={() => pickedMapDest && handleLaunchDestination(pickedMapDest)}
+                className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 font-black text-xs shrink-0"
+              >
+                {calculating ? 'A calcular...' : '🏁 Iniciar Rota'}
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

@@ -1,7 +1,7 @@
 {
   "name": "MotoAtlas Road \u2014 Cockpit Turn-by-Turn",
   "short_name": "MotoAtlas Road",
-  "description": "Copiloto de navega\u00e7\u00e3o Turn-by-Turn, veloc\u00edmetro GPS e alerta de limites de velocidade para mototurismo.",
+  "description": "Copiloto de navega\u00e7\u00e3o Turn-by-Turn 2.5D vetorial, mapas offline PMTiles, carta topogr\u00e1fica militar e radar de pelot\u00e3o em tempo real.",
   "start_url": "./",
   "display": "standalone",
   "orientation": "any",
