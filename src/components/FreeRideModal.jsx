@@ -9,7 +9,9 @@ import {
 import { loadFreeRideRecents, saveFreeRideRecent } from '../utils/offlineStore';
 import {
   inicializarProtocoloPMTiles,
-  construirEstiloMapaVetorial,
+  construirEstiloVetorialMapLibre,
+  isPMTilesOfflineAtivo,
+  selecionarArquivoRegiaoParaPosicao,
 } from '../utils/offlineVectorMapService';
 
 export default function FreeRideModal({ onClose, onStartFreeRide }) {
@@ -62,7 +64,7 @@ export default function FreeRideModal({ onClose, onStartFreeRide }) {
     let cancelled = false;
 
     async function initPickerMap() {
-      const regioes = await inicializarProtocoloPMTiles(maplibregl);
+      await inicializarProtocoloPMTiles(maplibregl);
       if (cancelled || !mapContainerRef.current) return;
 
       if (mapInstRef.current) {
@@ -71,10 +73,18 @@ export default function FreeRideModal({ onClose, onStartFreeRide }) {
       }
 
       const centerLngLat = myGps ? [myGps.lon, myGps.lat] : [-9.1393, 38.7223];
-      const style = construirEstiloMapaVetorial({
-        modoTema: 'dark',
-        regioesOffline: regioes,
-      });
+      const usarOffline = isPMTilesOfflineAtivo();
+      const arquivoRegiao = usarOffline
+        ? selecionarArquivoRegiaoParaPosicao(centerLngLat[1], centerLngLat[0])
+        : 'iberia.pmtiles';
+      const style = construirEstiloVetorialMapLibre(
+        false,
+        usarOffline,
+        arquivoRegiao || 'iberia.pmtiles',
+        true,
+        'noite',
+        'bird_view'
+      );
 
       const map = new maplibregl.Map({
         container: mapContainerRef.current,
