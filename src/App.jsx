@@ -17,6 +17,12 @@ import {
 import { buildTurnByTurnRouteFromWaypoints, fetchSpeedCamerasAlongRoute } from './utils/turnByTurnEngine';
 import CockpitNavView from './components/CockpitNavView';
 import FreeRideModal from './components/FreeRideModal';
+import OfflineMapsManagerModal from './components/OfflineMapsManagerModal';
+import maplibregl from 'maplibre-gl';
+import {
+  inicializarProtocoloPMTiles,
+  obterRegioesOfflineGuardadas,
+} from './utils/offlineVectorMapService';
 import { getSavedGeminiKey, saveGeminiKey, clearGeminiKey } from './utils/aiRoadCopilot';
 import { prefetchCorridorTiles } from './utils/mapTilePrefetcher';
 
@@ -81,6 +87,16 @@ export default function App() {
   const [activeNavRoute, setActiveNavRoute] = useState(null);
   const [showFreeRideModal, setShowFreeRideModal] = useState(false);
   const [showAiConfig, setShowAiConfig] = useState(false);
+  const [showOfflineMapsModal, setShowOfflineMapsModal] = useState(false);
+  const [offlineRegionsCount, setOfflineRegionsCount] = useState(
+    () => obterRegioesOfflineGuardadas().length
+  );
+
+  useEffect(() => {
+    inicializarProtocoloPMTiles(maplibregl).then((lista) => {
+      setOfflineRegionsCount(lista.length);
+    });
+  }, []);
   const [geminiKeyInput, setGeminiKeyInput] = useState(() => getSavedGeminiKey());
 
   useEffect(() => {
@@ -593,7 +609,25 @@ export default function App() {
               <option value={10}>+10 km/h</option>
             </select>
           </div>
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setShowOfflineMapsModal(true)}
+              className="df-input px-2.5 py-1.5 font-bold flex items-center gap-1"
+              style={
+                offlineRegionsCount > 0
+                  ? { borderColor: '#10b981', color: '#34d399' }
+                  : undefined
+              }
+              title="Carregar ou gerir ficheiros .pmtiles locais no iPhone"
+            >
+              <span>📦 Mapas Offline</span>
+              {offlineRegionsCount > 0 && (
+                <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-emerald-500 text-slate-950 font-black">
+                  {offlineRegionsCount}
+                </span>
+              )}
+            </button>
             <button
               type="button"
               onClick={() => setShowAiConfig((v) => !v)}
@@ -756,6 +790,13 @@ export default function App() {
             setActiveNavStage(stageObj);
             setActiveNavRoute(routeObj);
           }}
+        />
+      )}
+
+      {showOfflineMapsModal && (
+        <OfflineMapsManagerModal
+          onClose={() => setShowOfflineMapsModal(false)}
+          onRegionsUpdated={(lista) => setOfflineRegionsCount(lista.length)}
         />
       )}
     </div>
